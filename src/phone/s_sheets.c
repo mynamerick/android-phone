@@ -361,7 +361,7 @@ static void ep_build(void) {
   for (int a = 1; a < E.n; a++) for (int b = a; b > 0 && (E.ep[b].s < E.ep[b - 1].s || (E.ep[b].s == E.ep[b - 1].s && E.ep[b].e < E.ep[b - 1].e)); b--) { __typeof__(E.ep[0]) t = E.ep[b]; E.ep[b] = E.ep[b - 1]; E.ep[b - 1] = t; }
   for (int i = 0; i < E.n; i++) { int f = 0; for (int q = 0; q < E.ns; q++) if (E.sn[q] == E.ep[i].s) f = 1; if (!f && E.ns < 60) E.sn[E.ns++] = E.ep[i].s; }
   memset(E.pick, 0, sizeof E.pick); E.cur = 0;
-  for (int i = 0; i < E.n; i++) if (E.pre[0] && !strcmp(E.ep[i].id, E.pre)) { E.pick[i] = 1; for (int q = 0; q < E.ns; q++) if (E.sn[q] == E.ep[i].s) E.cur = q; }
+  for (int i = 0; i < E.n; i++) if (E.pre[0] && !strcmp(E.ep[i].id, E.pre) && ph_dl_state(E.it.id, E.ep[i].id, NULL) < 0) { E.pick[i] = 1; for (int q = 0; q < E.ns; q++) if (E.sn[q] == E.ep[i].s) E.cur = q; }
   for (int i = 0; i < EPMAX; i++) tween_set(&E.tick[i], E.pick[i]); E.ready = 1; E.readyAt = app_now(); }
 static void on_ep_meta(cJSON *m, void *ud) { (void)m; (void)ud; ep_build(); }
 static int ep_free(int i) { return ph_dl_state(E.it.id, E.ep[i].id, NULL) < 0; }
@@ -370,7 +370,7 @@ static void ep_season(int q, int b) { (void)b; if (q == E.cur) return; E.cur = q
 static int ep_mode(void) { int s = E.sn[E.cur], all = 1, unw = 1, none = 1, any = 0; /* which helper the season is in: 0 whole, 1 unwatched, 2 none, -1 a hand-made choice */
   for (int i = 0; i < E.n; i++) if (E.ep[i].s == s && ep_free(i)) { any = 1; if (!E.pick[i]) all = 0; if (E.pick[i] != !E.ep[i].watched) unw = 0; if (E.pick[i]) none = 0; }
   return !any ? 2 : none ? 2 : all ? 0 : unw ? 1 : -1; }
-static void ep_help(int how, int b) { (void)b; if (E.busy) return; int s = E.sn[E.cur]; for (int i = 0; i < E.n; i++) if (E.ep[i].s == s && ep_free(i)) E.pick[i] = how == 0 ? 1 : how == 1 ? !E.ep[i].watched : 0; extern void pplat_haptic(void); pplat_haptic(); }
+static void ep_help(int how, int b) { (void)b; if (E.busy) return; int s = E.sn[E.cur]; for (int i = 0; i < E.n; i++) if (E.ep[i].s == s && (ep_free(i) || how == 2)) E.pick[i] = how == 0 ? 1 : how == 1 ? !E.ep[i].watched : 0; extern void pplat_haptic(void); pplat_haptic(); }
 static void ep_go(int a, int b) { (void)a; (void)b; if (E.busy) return; const char *v[EPMAX], *e[EPMAX]; static char lb[EPMAX][240]; int n = 0, s1 = -1, mixed = 0;
   for (int i = 0; i < E.n; i++) if (E.pick[i]) { snprintf(lb[n], 240, "S%d E%d  %s", E.ep[i].s, E.ep[i].e, E.ep[i].nm); v[n] = E.ep[i].id; e[n] = lb[n]; n++; if (s1 < 0) s1 = E.ep[i].s; else if (s1 != E.ep[i].s) mixed = 1; }
   if (!n) return;

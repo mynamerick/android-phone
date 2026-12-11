@@ -143,6 +143,10 @@ static void dr_read(DlRow *r, long long got, long long size, long long spd, int 
 static char dlOpen[64][260]; static int nOpen;
 static int is_open(const char *k) { for (int i = 0; i < nOpen; i++) if (!strcmp(dlOpen[i], k)) return 1; return 0; }
 /* fork: a series is one card in Downloads, its seasons listed inside (a collection's films keep their own group) */
+/* fork: each season of a series folds open and shut (closed to begin with) */
+static struct { char k[280]; Tween t; int on; } SE[48]; static int nSE;
+static int se_idx(const char *key, int season) { char k[280]; snprintf(k, sizeof k, "%s#%d", key, season); for (int i = 0; i < nSE; i++) if (!strcmp(SE[i].k, k)) return i; if (nSE < 48) { snprintf(SE[nSE].k, sizeof SE[nSE].k, "%s", k); SE[nSE].on = 0; tween_set(&SE[nSE].t, 0); return nSE++; } return 47; }
+static void se_tap(int i, int b) { (void)b; if (i >= 0 && i < 48) SE[i].on = !SE[i].on; pplat_haptic_k(HK_PICK, 0.5f); }
 static int is_show(const Dl *d) { return !ph_dl_group_is_coll(d) && !strcmp(d->type, "series"); }
 static int dl_season(const Dl *o) { const char *c = strrchr(o->vid, ':'); if (!c) return 0; const char *p = c - 1; while (p > o->vid && *p != ':') p--; return *p == ':' ? atoi(p + 1) : 0; }
 static int dl_epno(const Dl *o) { const char *c = strrchr(o->vid, ':'); return c ? atoi(c + 1) : 0; }
@@ -211,13 +215,15 @@ static void dli_draw(float a) { const Dl *d = ph_dl_get(dlInfo); if (!d) { ph_sh
 static const PhSheet dliSheet = { dli_draw, NULL, NULL };
 static void dl_info_open(int i) { dlInfo = i; memset(&dliV, 0, sizeof dliV); ph_sheet_open(&dliSheet); }
 /* a swipe left on a card or a row: it follows the finger, a tick when it is far enough, let go there it slides away and is deleted */
+static int swipeAsk; static char askId[SB_ID], askName[120]; /* fork: a series swiped away is asked about first */
+static void ask_pick(int i) { if (i == 1) { del_show(askId); toast(T("Deleted"), 1400, NULL); } }
 static float swipe(DlRow *r, float x, float y, float w, float h) { /* (its own drag state, kept with the row: the finger's system holds on to it) */
   r->s.free = 1; r->s.max = 0; if (!selMode && !r->gone) ph_drag(x, y, w, h, &r->s, 0);
   float dt = phDt > 0.05f ? 0.05f : phDt;
   if (r->s.drag) { float p = r->s.pos, nx = p < 0 ? -36 * (1 - 1 / (1 - p / 120)) : p; /* left freely; right only a little, against a pull */
       if (dt > 0) r->sv = r->sv * 0.4f + (nx - r->sx) / dt * 0.6f; r->sx = nx; r->drag = 1;
       int past = r->sx > w * 0.42f; if (past != r->past) { r->past = past; pplat_haptic_k(past ? HK_CLICK : HK_TICK, past ? 1 : 0.4f); } } /* past the line: a click; back: a soft tick */
-  else { if (r->drag) { r->drag = 0; if (r->past || r->sv > 1800) { r->gone = 1; r->goneAt = app_now(); store_set("dlTipSeen", "true"); if (r->sv < 2600) r->sv = 2600; pplat_haptic_k(HK_THUD, 1); } }
+  else { if (r->drag) { r->drag = 0; if ((r->past || r->sv > 1800) && swipeAsk) { const char *l[2] = { T("Keep them"), T("Delete the whole series") }; char tt[200]; snprintf(tt, sizeof tt, "%s %s?", T("Delete all downloads of"), askName); choices_open(tt, l, 2, 0, ask_pick); pplat_haptic_k(HK_TICK, 0.6f); } else if (r->past || r->sv > 1800) { r->gone = 1; r->goneAt = app_now(); store_set("dlTipSeen", "true"); if (r->sv < 2600) r->sv = 2600; pplat_haptic_k(HK_THUD, 1); } }
     if (r->gone) { r->sv *= 1 + 2.5f * dt; r->sx += r->sv * dt; if (r->sx > w * 1.3f) r->sx = w * 1.3f; } /* away, faster as it goes */
     else { const float k = 520, c = 2 * sqrtf(520) * 0.68f; for (int q = 0; q < 3; q++) { float h2 = dt / 3, acc = -k * r->sx - c * r->sv; r->sv += acc * h2; r->sx += r->sv * h2; } /* home on a spring, a breath past it */
       if (fabsf(r->sx) < 0.3f && fabsf(r->sv) < 4) { r->sx = 0; r->sv = 0; } r->past = 0; } }
@@ -261,14 +267,16 @@ static float dl_card(int i, float y, float ink) {
   static int lastSt[96]; int ri = (int)(R - DR); R->nconns = conns; dr_read(R, got, size, spd, lastSt[ri] != st); lastSt[ri] = st; /* (a change of state: read at once) */
   /* how open: the season's episodes slide down under it */
   int open = grp && is_open(key); static Tween opT[96]; tween_to(&opT[ri], open ? 1 : 0, 0.34f, EASE_WEB); tween_tick(&opT[ri], phDt); float ok = opT[ri].v;
-  float h = 236, rowH = 96, hdrH = 60, extra = grp ? (cnt * rowH + 12 + (show ? nseas * hdrH : 0)) * ok : 0;
+  float h = 236, rowH = 96, hdrH = 60, rowsH = cnt * rowH;
+  if (grp && show) { rowsH = 0; int ls = -999; for (int q = 0; q < nm; q++) { int se = dl_season(ph_dl_get(mem[q])); if (se == ls) continue; ls = se; int c2 = 0; for (int z = 0; z < nm; z++) if (dl_season(ph_dl_get(mem[z])) == se) c2++; int si = se_idx(key, se); tween_to(&SE[si].t, SE[si].on ? 1 : 0, 0.3f, EASE_WEB); tween_tick(&SE[si].t, phDt); rowsH += c2 * rowH * SE[si].t.v; } rowsH += nseas * hdrH; }
+  float extra = grp ? (rowsH + 12) * ok : 0;
   float fold = R->gone ? clampf((float)((app_now() - R->goneAt - 0.18) / 0.28), 0, 1) : 0; fold = fold * fold * (3 - 2 * fold); float H = (h + extra) * (1 - fold);
   if (R->gone && fold >= 1) { if (grp) { if (show) del_show(d->id); else del_grp(d->id, d->group); } else del_vid(d->id, d->vid); toast(T("Deleted"), 1400, NULL); R->gone = 0; R->sx = 0; return 0; }
   gfx_opacity_push(ink * (1 - fold)); gfx_offset_push(0, 40 * (1 - ink));
   if (y + H > -20 && y < SB_H && H > 4) { gfx_clip_push(0, y, SB_W, H);
     tween_to(&R->sel, selMode ? 1 : 0, 0.3f, EASE_WEB); tween_tick(&R->sel, phDt); float sk = R->sel.v, inset = 64 * sk; /* Select: a round tick slides in on the left */
     int picked = grp ? grp_all_sel(d) : is_sel(d);
-    float sx = swipe(R, x, y, w, h); swipe_under(R, x, y, w, h + extra, sx, 24); gfx_offset_push(-sx, 0); { float lk = 1 - 0.015f * R->lift.v; gfx_scale_push(lk, lk, x + w / 2, y + h / 2); } if (R->lift.v > 0.01f) gfx_shadow(x, y + 8 * R->lift.v, w, h, 24, 24 * R->lift.v, BLACK_A((int)(110 * R->lift.v))); /* taken: it lifts a little off the page */
+    swipeAsk = grp && show; if (swipeAsk) { snprintf(askId, sizeof askId, "%s", d->id); snprintf(askName, sizeof askName, "%s", d->name); } float sx = swipe(R, x, y, w, h); swipeAsk = 0; swipe_under(R, x, y, w, h + extra, sx, 24); gfx_offset_push(-sx, 0); { float lk = 1 - 0.015f * R->lift.v; gfx_scale_push(lk, lk, x + w / 2, y + h / 2); } if (R->lift.v > 0.01f) gfx_shadow(x, y + 8 * R->lift.v, w, h, 24, 24 * R->lift.v, BLACK_A((int)(110 * R->lift.v))); /* taken: it lifts a little off the page */
     gfx_rrect(x, y, w, h + extra, 24, SURF); gfx_ring(x, y, w, h + extra, 24, 1, picked && selMode ? col_alpha(ACC2 | 0xff000000u, 0.9f) : WHITE_A(12));
     float pk = press_k(x, y, w, h); if (pk > 0 && sx < 2) gfx_rrect(x, y, w, h, 24, WHITE_A((int)(14 * pk)));
     if (sk > 0.01f) { float cx = x + 20 + 22 * sk, cy = y + h / 2; gfx_opacity_push(sk); gfx_ring(cx - 16, cy - 16, 32, 32, 16, 2, picked ? ACC2 : WHITE_A(110)); if (picked) { gfx_circle(cx, cy, 16, ACC2 | 0xff000000u); icon_draw("ph_check", cx - 12, cy - 12, 24, RGB(14, 12, 20)); } gfx_opacity_pop(); }
@@ -297,13 +305,15 @@ static float dl_card(int i, float y, float ink) {
       else if (!warm) { float pz = R->paused.v; gfx_circle(bx, by, 36, WHITE_A(20)); gfx_opacity_push(1 - pz); icon_draw("p_pause", bx - 18, by - 18, 36, WHITE_A(235)); gfx_opacity_pop(); gfx_opacity_push(pz); icon_draw(st == DL_FAILED || st == DL_NOSTREAM ? "restart" : "play", bx - 18, by - 18, 36, WHITE_A(235)); gfx_opacity_pop(); } }
     if (sx < 2) { int two = !grp && st != DL_DONE && !warm && d->url[0] && st != DL_FAILED && st != DL_NOSTREAM; hit_act(x, y, w - (grp ? 90 : two ? 170 : 0), h, grp ? grp_tap : dl_tap, i, 0); /* (its own two buttons on the right while it comes; else all of it plays) */ if (tvb) hit_act(x + w - 178, y + h / 2 - 46, 68, 80, dl_cast_act, i, 0); if (!grp && dl_held(x, y, w, h)) dl_info_open(i); }
     /* its episodes */
-    if (ok > 0.004f) { float ry = y + h; int r = 0; int hdrSe = -999; for (int q = 0; q < (show ? nm : n); q++) { int j = show ? mem[q] : q; const Dl *o = ph_dl_get(j); if (!show && !same_grp(o, d)) continue;
-        if (show && dl_season(o) != hdrSe) { hdrSe = dl_season(o); int sd = 0, st2 = 0; for (int z = 0; z < nm; z++) if (dl_season(ph_dl_get(mem[z])) == hdrSe) { st2++; sd += ph_dl_get(mem[z])->state == DL_DONE; } char hb[64], sn3[16], c3[16], c4[16]; snprintf(sn3, sizeof sn3, "%d", hdrSe); snprintf(c3, sizeof c3, "%d", sd); snprintf(c4, sizeof c4, "%d", st2);
-          snprintf(hb, sizeof hb, "%s", hdrSe > 0 ? T1("Season {n}", "n", sn3) : T("Episodes")); gfx_opacity_push(ok); text_draw(hb, x + 28, ry + 14, F_SMALL + 1, 800, TXT, 0, 0, ALIGN_START); char cb[40]; snprintf(cb, sizeof cb, "%s / %s", c3, c4); text_draw(cb, x + w - 28, ry + 16, F_SMALL, 600, TXT3, 0, 0, ALIGN_END); gfx_opacity_pop(); ry += hdrH * ok; }
-        float rk = ok >= 0.999f ? 1 : clampf(ok * 1.5f - fminf((float)r, 5) * 0.1f, 0, 1); /* (opening: the first rows come in one after another; open: every row whole, the 16th of a season too, never faded to nothing) */ rk = 1 - (1 - rk) * (1 - rk); r++; DlRow *E = dr(o->vid); E->nconns = o->conns; dr_read(E, o->state == DL_DONE ? o->size : o->got, o->size, o->state == DL_RUNNING ? o->speed : 0, 0);
+    if (ok > 0.004f) { float ry = y + h; int r = 0; int hdrSe = -999, clipOn = 0; float curSk = 1; for (int q = 0; q < (show ? nm : n); q++) { int j = show ? mem[q] : q; const Dl *o = ph_dl_get(j); if (!show && !same_grp(o, d)) continue;
+        if (show && dl_season(o) != hdrSe) { if (clipOn) { gfx_clip_pop(); clipOn = 0; } hdrSe = dl_season(o); int sd = 0, st2 = 0; for (int z = 0; z < nm; z++) if (dl_season(ph_dl_get(mem[z])) == hdrSe) { st2++; sd += ph_dl_get(mem[z])->state == DL_DONE; } char hb[64], sn3[16], c3[16], c4[16]; snprintf(sn3, sizeof sn3, "%d", hdrSe); snprintf(c3, sizeof c3, "%d", sd); snprintf(c4, sizeof c4, "%d", st2);
+          snprintf(hb, sizeof hb, "%s", hdrSe > 0 ? T1("Season {n}", "n", sn3) : T("Episodes")); int si = se_idx(key, hdrSe); curSk = SE[si].t.v; gfx_opacity_push(ok); text_draw(hb, x + 28, ry + 14, F_SMALL + 1, 800, TXT, 0, 0, ALIGN_START); char cb[40]; snprintf(cb, sizeof cb, "%s / %s", c3, c4); text_draw(cb, x + w - 28 - 44, ry + 16, F_SMALL, 600, TXT3, 0, 0, ALIGN_END);
+          icon_draw_rot("ph_chev", x + w - 28 - 30, ry + 10, 30, WHITE_A(160), 90 * curSk); gfx_opacity_pop(); if (ok > 0.9f && sx < 2) hit_act(x + 8, ry, w - 16, hdrH, se_tap, si, 0); ry += hdrH * ok; gfx_clip_push(x, ry, w, st2 * rowH * curSk * ok + 2); clipOn = 1; }
+        if (show && curSk < 0.01f) continue; float okq = show ? (curSk > 0.95f ? ok : 0) : ok;
+        float rk = ok >= 0.999f ? 1 : clampf(ok * 1.5f - fminf((float)r, 5) * 0.1f, 0, 1); /* (opening: the first rows come in one after another; open: every row whole, the 16th of a season too, never faded to nothing) */ rk = 1 - (1 - rk) * (1 - rk); rk *= curSk; r++; DlRow *E = dr(o->vid); E->nconns = o->conns; dr_read(E, o->state == DL_DONE ? o->size : o->got, o->size, o->state == DL_RUNNING ? o->speed : 0, 0);
         float colk = E->gone ? clampf((float)((app_now() - E->goneAt - 0.16) / 0.26), 0, 1) : 0; colk = colk * colk * (3 - 2 * colk); /* gone off the side: its room folds shut, the rows below glide up */
         gfx_opacity_push(rk * (1 - colk)); gfx_offset_push(0, (1 - rk) * -14); float rx = x + 8, rw = w - 16, rh = (rowH - 8) * (1 - colk); gfx_clip_push(rx - 2, ry, rw + 4, rh + 2);
-        float esx = ok > 0.9f ? swipe(E, rx, ry, rw, rowH - 8) : 0; swipe_under(E, rx, ry, rw, rh, esx, 18); gfx_offset_push(-esx, 0); { float lk = 1 - 0.02f * E->lift.v; gfx_scale_push(lk, lk, rx + rw / 2, ry + rh / 2); }
+        float esx = okq > 0.9f ? swipe(E, rx, ry, rw, rowH - 8) : 0; swipe_under(E, rx, ry, rw, rh, esx, 18); gfx_offset_push(-esx, 0); { float lk = 1 - 0.02f * E->lift.v; gfx_scale_push(lk, lk, rx + rw / 2, ry + rh / 2); }
         if (esx > 0.5f || E->lift.v > 0.01f) { if (E->lift.v > 0.01f) gfx_shadow(rx, ry + 6 * E->lift.v, rw, rh, 18, 18 * E->lift.v, BLACK_A((int)(110 * E->lift.v))); gfx_rrect(rx, ry, rw, rh, 18, SURF); } /* (solid while it moves: the red never shows through it) */
         int ep = is_sel(o); gfx_rrect(rx, ry, rw, rh, 18, ep && selMode ? col_alpha(ACC, 0.22f) : WHITE_A(8)); float ppk = press_k(rx, ry, rw, rh); if (ppk > 0 && esx < 2) gfx_rrect(rx, ry, rw, rh, 18, WHITE_A((int)(14 * ppk)));
         float ex0 = rx + 24 + inset; if (sk > 0.01f) { float cx = rx + 16 + 22 * sk, cy = ry + rh / 2; gfx_opacity_push(sk); gfx_ring(cx - 13, cy - 13, 26, 26, 13, 2, ep ? ACC2 : WHITE_A(110)); if (ep) gfx_circle(cx, cy, 13, ACC2 | 0xff000000u); gfx_opacity_pop(); }
@@ -315,14 +325,14 @@ static float dl_card(int i, float y, float ink) {
           text_draw(cg ? o->name : o->ep, ex0, ry + 14, F_SMALL + 1, 700, TXT, 0, right - ew - ex0 - 8, ALIGN_START); } /* (a collection's row: its film's name) */
         /* its ring: fills as it comes; paused, the pause sign comes into it */
         float cx = rx + rw - 44, cy = ry + rh / 2; float opr = E->size > 0 ? (float)((double)E->got / E->size) : 0; tween_to(&E->bar, opr, 1.0f, EASE_CSS_EASE); tween_tick(&E->bar, phDt); tween_to(&E->paused, o->state == DL_PAUSED || o->state == DL_FAILED ? 1 : 0, 0.3f, EASE_CSS_EASE); tween_tick(&E->paused, phDt); float pz = E->paused.v;
-        if (o->state != DL_DONE && o->state != DL_CHOOSING && o->url[0] && o->state != DL_FAILED && o->state != DL_NOSTREAM) { float px2 = cx - 64; gfx_circle(px2, cy, 22, WHITE_A(235)); icon_draw("play", px2 - 12, cy - 12, 24, RGB(14, 12, 20)); if (ok > 0.9f && esx < 2) hit_act(px2 - 30, ry, 60, rh, dl_tap, j, 0); } /* coming: play now */
+        if (o->state != DL_DONE && o->state != DL_CHOOSING && o->url[0] && o->state != DL_FAILED && o->state != DL_NOSTREAM) { float px2 = cx - 64; gfx_circle(px2, cy, 22, WHITE_A(235)); icon_draw("play", px2 - 12, cy - 12, 24, RGB(14, 12, 20)); if (okq > 0.9f && esx < 2) hit_act(px2 - 30, ry, 60, rh, dl_tap, j, 0); } /* coming: play now */
         int etv = !selMode && o->state == DL_DONE && cast_connected(); if (etv) { float px2 = cx - 64; gfx_circle(px2, cy, 22, WHITE_A(20)); icon_draw("ph_cast", px2 - 12, cy - 12, 24, WHITE_A(235)); } /* (a TV connected: Play on TV beside it) */
         if (o->state == DL_DONE) { gfx_circle(cx, cy, 24, WHITE_A(235)); icon_draw("play", cx - 14, cy - 14, 28, RGB(14, 12, 20)); } else if (o->state == DL_CHOOSING) spinner(cx, cy, 12);
         else { gfx_ring(cx - 22, cy - 22, 44, 44, 22, 3, WHITE_A(34)); uint32_t rc = col_mix(ACC2 | 0xff000000u, WHITE_A(150), pz); int qn = (int)(60 * E->bar.v); for (int q = 0; q <= qn && q <= 60; q++) { float an = q * 6 * (float)M_PI / 180; gfx_circle(cx + 20.5f * sinf(an), cy - 20.5f * cosf(an), 1.6f, rc); }
           gfx_opacity_push(pz); gfx_rrect(cx - 6, cy - 8, 4, 16, 2, WHITE_A(235)); gfx_rrect(cx + 2, cy - 8, 4, 16, 2, WHITE_A(235)); gfx_opacity_pop(); gfx_opacity_push(1 - pz); icon_draw("ph_down", cx - 11, cy - 11, 22, WHITE_A(200)); gfx_opacity_pop(); }
         gfx_scale_pop(); gfx_offset_pop(); gfx_clip_pop(); gfx_offset_pop(); gfx_opacity_pop();
         if (E->gone && app_now() - E->goneAt > 0.44) { char id[SB_ID], vid[SB_VID]; snprintf(id, sizeof id, "%s", o->id); snprintf(vid, sizeof vid, "%s", o->vid); E->gone = 0; E->sx = 0; del_vid(id, vid); toast(T("Deleted"), 1400, NULL); break; }
-        if (ok > 0.9f && esx < 2) { hit_act(rx, ry, rw - 100, rh, dl_tap, j, 0); hit_act(rx + rw - 76, ry, 76, rh, o->state == DL_DONE ? dl_tap : dl_pause_act, j, 0); if (etv) hit_act(cx - 64 - 30, ry, 60, rh, dl_cast_act, j, 0); if (dl_held(rx, ry, rw, rh)) dl_info_open(j); } ry += rowH * ok * (1 - colk); } }
+        if (okq > 0.9f && esx < 2) { hit_act(rx, ry, rw - 100, rh, dl_tap, j, 0); hit_act(rx + rw - 76, ry, 76, rh, o->state == DL_DONE ? dl_tap : dl_pause_act, j, 0); if (etv) hit_act(cx - 64 - 30, ry, 60, rh, dl_cast_act, j, 0); if (dl_held(rx, ry, rw, rh)) dl_info_open(j); } ry += rowH * ok * (1 - colk) * curSk; } if (clipOn) gfx_clip_pop(); }
     gfx_scale_pop(); gfx_offset_pop(); gfx_clip_pop(); }
   gfx_offset_pop(); gfx_opacity_pop(); return H + 16 * (1 - fold); }
 /* Select: the button at the top left, the bar over the tabs (all or none, delete what is picked) */
