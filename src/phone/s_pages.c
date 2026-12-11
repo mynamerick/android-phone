@@ -19,9 +19,10 @@
 /* ---- Library ---- */
 /* the same as the TV's: All, Movies, Series, In progress, Watched, Not watched (each with its count), four orders
    (recently added, recently watched, A-Z, newest), then Downloads: what is kept on the phone */
-#define LNF 7
-static const char *LF_LB[LNF] = { "All", "Movies", "Series", "In progress", "Watched", "Not watched", "Collections" };
-static const int LF_ORD[LNF] = { 0, 5, 1, 2, 3, 4, 6 }; /* as shown: All, Not watched, then Movies, Series, In progress, Watched */
+#define LNF 9 /* fork: + Downloaded (7), Calendar (8) */
+static const char *LF_LB[LNF] = { "All", "Movies", "Series", "In progress", "Watched", "Not watched", "Collections", "Downloaded", "Calendar" };
+static const int LF_ORD[LNF] = { 0, 7, 5, 1, 2, 3, 4, 6, 8 }; /* as shown: All, Not watched, then Movies, Series, In progress, Watched */
+int ph_dl_done_any(const char *id);
 static void lib_filter(int a, int b);
 static void lib_pick(int pos, int b) { lib_filter(LF_ORD[pos], b); }
 static const char *LS_KEY[4] = { "added", "watched", "az", "year" };
@@ -35,7 +36,7 @@ static double iso_ms(const cJSON *v) {
   return 0;
 }
 static int lib_sort_key(void) { const char *k = store_get("libSort", "added"); for (int i = 0; i < 4; i++) if (!strcmp(k, LS_KEY[i])) return i; return 0; }
-static int lpass(const LibIt *o, int f) { switch (f) { case 0: return 1; case 1: return !strcmp(o->it.type, "movie"); case 2: return !strcmp(o->it.type, "series"); case 3: return o->cw; case 4: return o->done; case 5: return !o->done && !o->cw; default: return 0; } } /* (Downloads: none kept yet) */
+static int lpass(const LibIt *o, int f) { switch (f) { case 0: return 1; case 1: return !strcmp(o->it.type, "movie"); case 2: return !strcmp(o->it.type, "series"); case 3: return o->cw; case 4: return o->done; case 5: return !o->done && !o->cw; case 7: return ph_dl_done_any(o->it.id); default: return 0; } } /* (Downloads: none kept yet) */
 /* the collections the Library's titles are in: one card each (its poster, its name), once its details are in and it
    has two titles or more; made again whenever more is known (as the TV's) */
 static ItemList LC; static unsigned lcVer = ~0u, lcLib = ~0u;
@@ -75,11 +76,40 @@ static void lib_build(void) {
 }
 static int lf_pos(int f) { for (int p = 0; p < LNF; p++) if (LF_ORD[p] == f) return p; return 0; }
 static void lib_filter(int a, int b) { (void)b; if (a == L.filter) return; L.swDir = lf_pos(a) > lf_pos(L.filter) ? 1 : -1; /* (from the chip's side as shown) */ L.filter = a; L.v.pos = 0; lib_build(); timer_start(&L.sw, 0.34f); } /* the grid slides in from the chip's side */
+/* fork: the Library's calendar: its series by the day an episode airs, the next six weeks first, then the last week.
+   The dates come from each series' details (asked a few at a time, kept by the app as usual). */
+#define CALN 400
+typedef struct { int li, s, e; long day; char title[120]; } CalE; static CalE CE[CALN]; static int nCE, cePend; static unsigned ceLib = ~0u, ceMeta, metaGot; static double ceAt; static char ceAsked[200][SB_ID]; static int nAsked;
+static void cal_meta_cb(cJSON *m, void *ud) { (void)m; (void)ud; metaGot++; }
+static long cal_day(const char *rel) { struct tm tm; memset(&tm, 0, sizeof tm); if (!rel || sscanf(rel, "%d-%d-%d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday) != 3) return -1; tm.tm_year -= 1900; tm.tm_mon -= 1; return (long)(timegm(&tm) / 86400); }
+static long calToday;
+static int cal_cmp(const void *a, const void *b) { const CalE *x = a, *y = b; int ux = x->day >= calToday, uy = y->day >= calToday; if (ux != uy) return ux ? -1 : 1; if (x->day != y->day) return ux ? (x->day < y->day ? -1 : 1) : (x->day > y->day ? -1 : 1); if (x->li != y->li) return x->li - y->li; return x->e - y->e; }
+static void cal_build(void) { ceLib = L.lib; ceMeta = metaGot; ceAt = app_now(); nCE = 0; cePend = 0; calToday = (long)(time(NULL) / 86400); int asks = 0;
+  for (int j = 0; j < L.nall && nCE < CALN; j++) { const Item *it = &L.all[j].it; if (strcmp(it->type, "series")) continue;
+    const cJSON *m = sb_meta_cached("series", it->id);
+    if (!m) { int a = 0; for (int q = 0; q < nAsked; q++) if (!strcmp(ceAsked[q], it->id)) a = 1; if (!a) { if (asks < 6 && nAsked < 200) { asks++; snprintf(ceAsked[nAsked++], SB_ID, "%s", it->id); sb_meta("series", it->id, cal_meta_cb, NULL); } cePend = 1; } continue; }
+    const cJSON *v; cJSON_ArrayForEach(v, js_arr(m, "videos")) { long d = cal_day(js_str(v, "released", js_str(v, "firstAired", ""))); if (d < calToday - 7 || d > calToday + 42) continue; int s = (int)js_num(v, "season", 0); if (s <= 0) continue; if (nCE >= CALN) break;
+      CE[nCE].li = j; CE[nCE].s = s; CE[nCE].e = (int)js_num(v, "episode", js_num(v, "number", 0)); CE[nCE].day = d; snprintf(CE[nCE].title, sizeof CE[nCE].title, "%s", js_str(v, "name", js_str(v, "title", ""))); nCE++; } }
+  qsort(CE, (size_t)nCE, sizeof CE[0], cal_cmp); int up = 0; for (int i = 0; i < nCE; i++) up += CE[i].day >= calToday; L.counts[8] = up; }
+static void cal_open(int li, int b) { (void)b; if (li >= 0 && li < L.nall) app_open_item(&L.all[li].it); }
+static float cal_draw(float y) { if (ceLib != L.lib || ceMeta != metaGot || (cePend && app_now() - ceAt > 0.7)) cal_build(); float y0 = y;
+  if (!nCE) { text_draw_wrapped(cePend ? T("Looking up episode dates\xe2\x80\xa6") : T("No episodes coming up, and none from the last week."), PAD, y + 20, SB_W - 2 * PAD, 3, F_BODY, 500, TXT2, 0, ALIGN_START, 34); return 140; }
+  long last = -999999; int pastShown = 0; float w = SB_W - 2 * PAD, rh = 132;
+  for (int i = 0; i < nCE; i++) { if (CE[i].day != last) { last = CE[i].day; char lb[48]; if (CE[i].day < calToday && !pastShown) { pastShown = 1; y += 20; text_draw(T("Aired in the last week"), PAD, y, F_SMALL, 800, ACC2, 0, 0, ALIGN_START); y += 58; }
+      if (CE[i].day == calToday) snprintf(lb, sizeof lb, "%s", T("Today")); else if (CE[i].day == calToday + 1) snprintf(lb, sizeof lb, "%s", T("Tomorrow")); else { time_t tt = (time_t)CE[i].day * 86400; struct tm g; gmtime_r(&tt, &g); strftime(lb, sizeof lb, "%a %d %b", &g); }
+      text_draw(lb, PAD + 6, y, F_SMALL + 1, 800, TXT, 0, 0, ALIGN_START); y += 56; }
+    if (y + rh > -20 && y < SB_H) { const Item *it = &L.all[CE[i].li].it; gfx_rrect(PAD, y, w, rh, 22, WHITE_A(10)); gfx_ring(PAD, y, w, rh, 22, 1, WHITE_A(12));
+      float pw = 72, ph = 108; GLuint t = it->poster[0] ? img_get_shaped(it->poster, (int)pw, (int)ph, 10, 2) : 0; if (!t || !ph_picture(t, PAD + 12, y + 12, pw, ph, 10, WHITE_A(255))) ph_box(PAD + 12, y + 12, pw, ph, 10);
+      char sn[16], en[16], ln[200]; snprintf(sn, sizeof sn, "%d", CE[i].s); snprintf(en, sizeof en, "%d", CE[i].e); snprintf(ln, sizeof ln, "S%s E%s%s%s", sn, en, CE[i].title[0] ? "  \xc2\xb7  " : "", CE[i].title);
+      float tx = PAD + 12 + pw + 20; text_draw(it->name, tx, y + 28, F_SMALL + 2, 800, TXT, 0, w - (tx - PAD) - 20, ALIGN_START); text_draw(ln, tx, y + 74, F_SMALL, 600, TXT2, 0, w - (tx - PAD) - 20, ALIGN_START);
+      hit_act(PAD, y, w, rh, cal_open, CE[i].li, 0); }
+    y += rh + 12; }
+  return y - y0 + 20; }
 static void sort_pick(int i) { if (i < 0 || i > 3) return; store_set("libSort", LS_KEY[i]); lib_build(); timer_start(&L.sw, 0.34f); L.swDir = 0; }
 static void sort_act(int a, int b) { (void)a; (void)b; const char *o[4]; for (int i = 0; i < 4; i++) o[i] = T(LS_LB[i]); choices_open(T("Order"), o, 4, lib_sort_key(), sort_pick); }
 static void lib_focus(int a, int i) { (void)a; L.fi = i; if (i >= 0 && i < L.shown.n) { accent_tint_fetch(L.shown.items[i].id, L.shown.items[i].poster, L.shown.items[i].logo); ph_logo_ahead(&L.shown.items[i]); } }
 static void lib_enter(const void *p) { (void)p; bg_clear(); extern int app_entered_by_swipe; if (!app_entered_by_swipe || !L.all || L.lib != lib_version()) lib_build(); L.sw.on = 0; } /* (swiped to: already built and on screen as it is) */
-static void lib_tick(float dt) { timer_tick(&L.sw, dt); if (L.lib != lib_version()) lib_build(); else if (L.all) lib_colls(); }
+static void lib_tick(float dt) { timer_tick(&L.sw, dt); { static int dsig = -1; int sg = 0; for (int i = 0; i < ph_dl_count(); i++) { const Dl *o = ph_dl_get(i); if (o && o->state == DL_DONE) sg++; } if (sg != dsig) { if (dsig >= 0 && L.all) lib_build(); dsig = sg; } } /* fork: Downloaded counts follow the downloads */ if (L.lib != lib_version()) lib_build(); else if (L.all) lib_colls(); }
 static void lib_draw(void) {
   if (!L.all || L.lib != lib_version()) lib_build(); /* (drawn before it is entered: a page swiped in shows its titles, not an empty grid that fills on landing) */
   ph_drag(0, 0, SB_W, SB_H - INS_B - BAR_H, &L.v, 1); scroll_tick(&L.v);
@@ -87,6 +117,7 @@ static void lib_draw(void) {
   float sk = L.sw.on ? ease_apply(EASE_OUT, timer_x(&L.sw)) : 1; gfx_opacity_push(0.2f + 0.8f * sk); gfx_offset_push(110 * L.swDir * (1 - sk), L.swDir ? 0 : 30 * (1 - sk));
   if (0) {}
   else if (!sb_signed_in()) text_draw_wrapped(T("Sign in to keep your Library and where you stopped, the same as on your TV."), PAD, y + 20, SB_W - 2 * PAD, 4, F_BODY, 500, TXT2, 0, ALIGN_START, 34);
+  else if (L.filter == 8) y += cal_draw(y); /* fork */
   else if (!L.shown.n) text_draw_wrapped(L.nall ? T("Nothing here yet. Try another filter") : T("Your library is empty."), PAD, y + 20, SB_W - 2 * PAD, 3, F_BODY, 500, TXT2, 0, ALIGN_START, 34);
   else y += poster_grid(&L.shown, y, lib_focus, 0, L.fi);
   gfx_offset_pop(); gfx_opacity_pop();
@@ -111,7 +142,7 @@ static void lib_draw(void) {
     { float isz = 30 + 8 * k; icon_draw("lib_sort", x + (18 + (w / 2 - isz / 2 - 18) * k), py + h / 2 - isz / 2, isz, ACC2); }
     if (k < 0.6f) { gfx_opacity_push(1 - k / 0.6f); gfx_clip_push(x, py, w, h); text_draw(line, x + 56, py + h / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, WHITE_A(225), 0, 0, ALIGN_LEFT); gfx_clip_pop(); gfx_opacity_pop(); }
     gfx_scale_pop(); hit_act(x, py, w, h, sort_act, 0, 0); }
-  ctx_row(lib_pick); for (int p = 0; p < LNF; p++) { int i = LF_ORD[p]; snprintf(L.lbl[p], sizeof L.lbl[p], "%s  %d", T(LF_LB[i]), L.counts[i]); ctx_add(L.lbl[p], i == L.filter); } ctx_pinned(); /* (the Library's filters stay put) */
+  ctx_row(lib_pick); for (int p = 0; p < LNF; p++) { int i = LF_ORD[p]; if (i == 8) snprintf(L.lbl[p], sizeof L.lbl[p], "%s", T(LF_LB[i])); else snprintf(L.lbl[p], sizeof L.lbl[p], "%s  %d", T(LF_LB[i]), L.counts[i]); ctx_add(L.lbl[p], i == L.filter); } ctx_pinned(); /* (the Library's filters stay put) */
 }
 static int lib_key(int k) { if (k == K_OK && L.fi >= 0 && L.fi < L.shown.n) { app_open_item(&L.shown.items[L.fi]); return 1; } if (k == K_CH_UP) { scroll_top(&L.v); return 1; } if (k == K_BACK) { app_go(SCR_HOME, NULL, 1); return 1; } return 0; }
 static const Item *lib_focused(void) { return L.fi >= 0 && L.fi < L.shown.n ? &L.shown.items[L.fi] : NULL; }

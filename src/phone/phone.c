@@ -340,12 +340,12 @@ static void qp_draw(float cx, float cy) { tween_tick(&qpA, phDt); float k = qpA.
   gfx_scale_pop(); gfx_opacity_pop(); }
 static void tv_act(int a, int b) { (void)a; (void)b; cast_open(); }
 /* the row of choices above the bar: a page fills it while it draws (ctx_row_*), the bar shows it */
-typedef struct { char l[8][64]; int on[8], n; float ap[8]; /* ap: how far each chip is in (0..1: coming or going, it grows or shrinks in its place) */ HitFn act, set; int nset; Tween show; float lastPos; int seen; } CxRow;
+typedef struct { char l[10][64]; int on[10], n; float ap[10]; /* ap: how far each chip is in (0..1: coming or going, it grows or shrinks in its place) */ HitFn act, set; int nset; Tween show; float lastPos; int seen; } CxRow;
 static CxRow CX, CXN; /* CXN: the page next to it, drawn while it is swiped across (its own row: never mixed into this one) */
 #define CXW (phGhost ? &CXN : &CX)
 void ctx_row(HitFn act) { CxRow *c = CXW; c->n = 0; c->act = act; c->set = NULL; c->nset = 0; c->seen = 1; }
 void ctx_slide(HitFn set, int n) { CxRow *c = CXW; c->set = set; c->nset = n; } /* the first n chips: a held finger sliding across picks them (set(i)) */
-void ctx_add_k(const char *label, int on, float k) { CxRow *c = CXW; if (c->n < 8) { snprintf(c->l[c->n], 64, "%s", label); c->on[c->n] = on; c->ap[c->n] = clampf(k, 0, 1); c->n++; } }
+void ctx_add_k(const char *label, int on, float k) { CxRow *c = CXW; if (c->n < 10) { snprintf(c->l[c->n], 64, "%s", label); c->on[c->n] = on; c->ap[c->n] = clampf(k, 0, 1); c->n++; } }
 void ctx_add(const char *label, int on) { ctx_add_k(label, on, 1); }
 void ctx_scrolled(float pos) { if (phGhost) return; float d = pos - CX.lastPos; CX.lastPos = pos; if (pos < 40 || d < -4) tween_to(&CX.show, 1, 0.22f, EASE_WEB); else if (d > 4) tween_to(&CX.show, 0, 0.22f, EASE_WEB); }
 void ctx_pinned(void) { if (phGhost) return; tween_to(&CX.show, 1, 0.22f, EASE_WEB); } /* a page whose choices always stay (the Library's) */
@@ -524,8 +524,8 @@ static void cx_draw(CxRow *C, int slot, float xoff, float k, int live) {
     if (S->drag) cxGo[slot] = 0; if (cxGo[slot]) { S->pos += (cxTo[slot] - S->pos) * clampf(phDt * 10, 0, 1); if (fabsf(cxTo[slot] - S->pos) < 0.5f) cxGo[slot] = 0; } else scroll_tick(S); }
   float scrollOff = beside || tot >= SB_W - 36 ? S->pos : 0; /* (the row's own scroll: the chosen one's spring lives in the row's content, so it rides a swipe exactly) */
   float x = (beside ? PAD - S->pos : tot < SB_W - 36 ? (SB_W - tot + 10) / 2 : 18 - S->pos) + xoff; gfx_opacity_push(k); int clip = beside && over > 0; if (clip) gfx_clip_push(PAD - 14 + xoff, ry - 40, vw + 14, h + 80); /* (more than fit beside the bar: they scroll in their own strip) */
-  float cxs[8], cws[8]; int sel = -1; for (int i = 0; i < C->n; i++) { cws[i] = (text_width(C->l[i], fpx, 700, 0) + 56 * cs) * C->ap[i]; cxs[i] = x; x += cws[i] + 10 * C->ap[i]; if (C->on[i]) sel = i; }
-  static Elx CE[3][8]; for (int i = 0; i < C->n; i++) { float pk = live ? press_k(cxs[i], ry, cws[i], h) : 0; elastic(&CE[slot][i], cxs[i], ry, cws[i], h, pk > 0.5f); el_push(&CE[slot][i], cxs[i] + cws[i] / 2, ry + h / 2); float a = C->ap[i]; if (a < 0.999f) { if (a < 0.01f) { el_pop(); continue; } float fw = cws[i] / a; gfx_opacity_push(a); gfx_scale_push(a, a, cxs[i] + cws[i] / 2, ry + h / 2); lglass_p(cxs[i] + cws[i] / 2 - fw / 2, ry, fw, h, h / 2, RGBA(16, 14, 22, 92), pk); gfx_scale_pop(); gfx_opacity_pop(); } else lglass_p(cxs[i], ry, cws[i], h, h / 2, RGBA(16, 14, 22, 92), pk); el_pop(); } /* (coming or going: the whole chip grows or shrinks in its place) */
+  float cxs[10], cws[10]; int sel = -1; for (int i = 0; i < C->n; i++) { cws[i] = (text_width(C->l[i], fpx, 700, 0) + 56 * cs) * C->ap[i]; cxs[i] = x; x += cws[i] + 10 * C->ap[i]; if (C->on[i]) sel = i; }
+  static Elx CE[3][10]; for (int i = 0; i < C->n; i++) { float pk = live ? press_k(cxs[i], ry, cws[i], h) : 0; elastic(&CE[slot][i], cxs[i], ry, cws[i], h, pk > 0.5f); el_push(&CE[slot][i], cxs[i] + cws[i] / 2, ry + h / 2); float a = C->ap[i]; if (a < 0.999f) { if (a < 0.01f) { el_pop(); continue; } float fw = cws[i] / a; gfx_opacity_push(a); gfx_scale_push(a, a, cxs[i] + cws[i] / 2, ry + h / 2); lglass_p(cxs[i] + cws[i] / 2 - fw / 2, ry, fw, h, h / 2, RGBA(16, 14, 22, 92), pk); gfx_scale_pop(); gfx_opacity_pop(); } else lglass_p(cxs[i], ry, cws[i], h, h / 2, RGBA(16, 14, 22, 92), pk); el_pop(); } /* (coming or going: the whole chip grows or shrinks in its place) */
   /* the chosen one: on a spring, in the row's own frame (so a row moving across carries it exactly) */
   static float sx0[3], sv[3], sw0[3]; static int seenS[3]; float tx = sel >= 0 ? cxs[sel] - xoff + scrollOff : 0, tw = sel >= 0 ? cws[sel] : 0;
   if (sel >= 0) { if (!seenS[slot] || !live) { sx0[slot] = tx; sv[slot] = 0; sw0[slot] = tw; seenS[slot] = 1; }

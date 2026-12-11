@@ -61,7 +61,7 @@ static const Opt VOL[] __attribute__((unused)) = { { "10", "10%" }, { "20", "20%
 static const Opt ACCENTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "lavender", "Lavender" }, { "plum", "Plum" }, { "magenta", "Magenta" }, { "coral", "Coral" }, { "peach", "Peach" }, { "sand", "Sand" }, { "olive", "Olive" }, { "mint", "Mint" }, { "ocean", "Ocean" }, { "slate", "Slate" }, { "graphite", "Graphite" } };
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
-enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_GEST, P_NET, P_NOTIF, P_N };
+enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_GEST, P_NET, P_NOTIF, P_STORE, P_N };
 typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[8]; double codeAt; int syncing; } St;
 static St S;
 static float rowY;
@@ -283,6 +283,24 @@ static const Opt DLRATE2[] = { { "1.5", "1.5" }, { "2", "2" }, { "4", "4" }, { "
 static const Opt DLMODE[] = { { "fast", "Fast" }, { "order", "In order" } };
 static const Opt DLONCE2[] = { { "1", "1" }, { "2", "2" }, { "3", "3" }, { "0", "All" } };
 static void dladv_act(int a, int b) { (void)a; (void)b; dlAdv = !dlAdv; }
+static void gb_s(double b, char *o, size_t c);
+/* fork: the Storage page: where the room goes, title by title, and a clean-up */
+extern int autodl_clear_watched(long long *freed);
+static struct { char id[SB_ID], name[120]; long long bytes; int n; } SG[40]; static int nSG; static char stId[SB_ID], stName[120];
+static void st_del_pick(int i) { if (i != 1) return; for (int j = ph_dl_count() - 1; j >= 0; j--) { const Dl *d = ph_dl_get(j); if (d && !strcmp(d->id, stId)) ph_dl_remove(j); } toast(T("Deleted"), 1400, NULL); }
+static void st_title_act(int i, int b) { (void)b; if (i < 0 || i >= nSG) return; snprintf(stId, sizeof stId, "%s", SG[i].id); snprintf(stName, sizeof stName, "%s", SG[i].name); const char *l[2] = { T("Keep them"), T("Delete them") }; char tt[260]; snprintf(tt, sizeof tt, "%s %s?", T("Delete all downloads of"), stName); choices_open(tt, l, 2, 0, st_del_pick); }
+static void st_wat_pick(int i) { if (i != 1) return; long long fr = 0; int n = autodl_clear_watched(&fr); if (n > 0) { char b[32], c[16], m[120]; gb_s((double)fr, b, sizeof b); snprintf(c, sizeof c, "%d", n); snprintf(m, sizeof m, "%s", T2("Deleted {a} watched downloads ({b})", "a", c, "b", b)); toast(m, 2600, NULL); } else toast(T("No watched downloads to delete"), 2200, NULL); }
+static void st_wat_act(int a, int b) { (void)a; (void)b; const char *l[2] = { T("Keep them"), T("Delete watched") }; choices_open(T("Delete every download you have already watched?"), l, 2, 0, st_wat_pick); }
+static float storage_page(float y) {
+  nSG = 0; for (int j = 0; j < ph_dl_count(); j++) { const Dl *d = ph_dl_get(j); if (!d) continue; long long by = d->state == DL_DONE ? d->size : d->got; int k = -1; for (int q = 0; q < nSG; q++) if (!strcmp(SG[q].id, d->id)) k = q;
+    if (k < 0) { if (nSG >= 40) continue; k = nSG++; memset(&SG[k], 0, sizeof SG[k]); snprintf(SG[k].id, sizeof SG[k].id, "%s", d->id); snprintf(SG[k].name, sizeof SG[k].name, "%s", d->name); }
+    SG[k].bytes += by; SG[k].n++; }
+  for (int i = 1; i < nSG; i++) for (int k = i; k > 0 && SG[k - 1].bytes < SG[k].bytes; k--) { SG[39] = SG[k]; SG[k] = SG[k - 1]; SG[k - 1] = SG[39]; } /* biggest first */
+  y += head(y, T("Downloads by title"));
+  if (!nSG) { grp(y, 1); act_row(y, NULL, 0, T("Nothing downloaded"), NULL, NULL, 0); y += RH; y = grp_end(); }
+  else { grp(y, nSG); for (int i = 0; i < nSG; i++) { char sz[32], c[16], sub[120]; gb_s((double)SG[i].bytes, sz, sizeof sz); snprintf(c, sizeof c, "%d", SG[i].n); snprintf(sub, sizeof sub, "%s  \xc2\xb7  %s", T1("{n} downloads", "n", c), sz); rres = 330; act_row(y, NULL, 0, SG[i].name, NULL, st_title_act, i); text_draw(sub, gx + gw - 26 - 32 - 18, y + RH / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 600, TXT2, 0, 0, ALIGN_END); y += RH; } y = grp_end(); }
+  y += head(y, T("Clean up")); grp(y, 1); act_row(y, NULL, 0, T("Delete watched downloads now"), NULL, st_wat_act, 0); y += RH; y = grp_end();
+  return y; }
 /* fork: the GB an hour as a slider: 1 to 12 in halves, the far end no limit. A press or a slide on the track sets it. */
 #define RATE_H (RH + 64)
 static void rate_slider(float y, int live) {
@@ -566,9 +584,10 @@ static float rows_page(float y) {
 static float main_list(float y) {
       const cJSON *u = store_node("user"); int in = sb_signed_in(); (void)u;
       if (profiles_on()) { const Profile *p = profiles_get(profiles_active()); char nm[64] = ""; if (p) profiles_short(p->name, nm, sizeof nm); grp(y, 1); face_row(y, p, T("Profiles"), nm, page_act, P_PROF); y = grp_end(); } /* (who is watching, first) */
-      y += head(y, T("Watch")); grp(y, 5);
+      y += head(y, T("Watch")); grp(y, 6);
       nav_row(y, "st_play", TINT_GREEN, T("Playback"), T("Best stream, next episode, seek step"), P_PLAY); y += RH;
       nav_row(y, "ph_down", TINT_BLUE, T("Downloads"), NULL, P_DL); y += RH;
+      nav_row(y, "st_addon", TINT_PURPLE, T("Storage"), T("Space used, by title"), P_STORE); y += RH; /* fork */
       nav_row(y, "st_play", TINT_ORANGE, T("Gestures"), T("Swipes, double tap, edge protection"), P_GEST); y += RH; /* fork */
       nav_row(y, "st_addon", TINT_TEAL, T("Network and mobile data"), T("Downloads first, streaming rules"), P_NET); y += RH;
       nav_row(y, "st_about", TINT_RED, T("Notifications"), T("Download finished"), P_NOTIF); y = grp_end(); /* fork */
@@ -683,6 +702,7 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       grp(y, 2); sw_row(y, T("Prefer downloaded content"), T("A finished download plays before any stream"), "lfPreferLocal", 1); y += RH; sw_row(y, T("Offline-only playback"), T("Never use the network to play"), "lfOfflineOnly", 0); y = grp_end();
       grp(y, 4); sw_row(y, T("Stream when not downloaded"), NULL, "lfAllowFallback", 1); y += RH; sw_row(y, T("Stream over mobile data"), NULL, "lfAllowMobile", 1); y += RH;
       sw_row(y, T("Ask before streaming on mobile data"), T("Press play again to continue"), "lfAskMobile", 0); y += RH; sw_row(y, T("Auto next episode on mobile data"), NULL, "lfAutoMobile", 1); y = grp_end(); break;
+    case P_STORE: title = T("Storage"); y = storage_page(y); break; /* fork */
     case P_NOTIF: title = T("Notifications"); /* fork */
       grp(y, 1); sw_row(y, T("Download finished"), T("A notification when a download is done"), "ntDlDone", 1); y = grp_end(); break;
     case P_TRAKT: title = "Trakt"; y = trakt_page(y); break;
@@ -729,9 +749,9 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
           if (on) icon_draw("ph_check", gx + gw - 26 - 40, y + RH / 2 - 20, 40, ACC2); hit_act(gx, y, gw, RH, lang_row, i, 0); y += RH; } y = grp_end(); }
       if (keyRow) { grp(y, 2 + (tmdb_has_key() ? 1 : 0)); }
       if (keyRow) { int on = tmdb_has_key(); act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Only in English, and \xe2\x80\x9cOriginal language\xe2\x80\x9d audio cannot tell the language. Add a free TMDB key"), NULL, 0); y += RH;
-        act_row(y, NULL, 0, on ? T("Replace the TMDB key from the clipboard") : T("Paste a TMDB key from the clipboard"), T("Get a free key at themoviedb.org (Settings, API), copy it, then tap"), tmdb_paste, 0); y += RH;
+        act_row(y, NULL, 0, on ? T("Replace the TMDB key from the clipboard") : T("Paste a TMDB key from the clipboard"), NULL, tmdb_paste, 0); y += RH;
         if (on) { act_row(y, NULL, 0, T("Remove the TMDB key"), T("Titles and descriptions go back to English"), tmdb_act, 0); y += RH; } }
-      if (keyRow) y = gTop + gH + 30; break; }
+      if (keyRow) { text_draw_wrapped(T("A free key from themoviedb.org (Settings, then API): copy it, then tap above. It also lets \xe2\x80\x9cOriginal language\xe2\x80\x9d audio find the right track."), PAD + 12, gTop + gH + 16, SB_W - 2 * PAD - 24, 4, F_SMALL, 500, TXT3, 0, ALIGN_START, 30); y = gTop + gH + 190; } break; }
     case P_ADDONS: { title = T("Addons"); cJSON *list = sb_addons(); int n = cJSON_GetArraySize(list), i = 0; const cJSON *ad;
       grp(y, 2); act_row(y, "st_add", TINT_GREEN, T("Add an addon"), T("From its link"), add_act, 0); y += RH; act_row(y, "st_addon", TINT_PINK, S.syncing ? T("Syncing…") : T("Sync addons now"), T("Fetch your addon list from your account"), sync_act, 0); y = grp_end();
       if (n) { grp(y, n); cJSON_ArrayForEach(ad, list) { const cJSON *mf = js_obj(ad, "manifest"); const char *nm = js_str(mf, "name", js_str(ad, "transportUrl", "?")); char ds[300]; snprintf(ds, sizeof ds, "%s", js_str(mf, "description", ""));
