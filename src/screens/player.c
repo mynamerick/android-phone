@@ -2217,6 +2217,9 @@ void player_key(int k, int down) {
 /* ---- open / start / close ---- */
 static void fill_from_meta(void) {
   const cJSON *m = P.meta; if (!m) return;
+#ifdef SB_PHONE
+  { extern void autodl_episode_started(const char *id, const char *type, const char *name, const char *poster, const cJSON *meta, const char *curVid); autodl_episode_started(P.id, P.type, js_str(m, "name", P.name), js_str(m, "poster", P.poster), m, P.vid); } /* fork: keep the next N episodes downloaded */
+#endif
   snprintf(P.name, sizeof P.name, "%s", js_str(m, "name", P.name)); const char *lg = js_str(m, "logo", NULL); if (lg && *lg) snprintf(P.logo, sizeof P.logo, "%s", lg);
   if (!P.poster[0]) snprintf(P.poster, sizeof P.poster, "%s", js_str(m, "poster", "")); snprintf(P.year, sizeof P.year, "%.4s", js_str(m, "releaseInfo", js_str(m, "year", "")));
   const cJSON *gs = js_arr(m, "genres"); if (gs && cJSON_GetArraySize(gs) && cJSON_IsString(cJSON_GetArrayItem(gs, 0))) snprintf(P.genre, sizeof P.genre, "%s", cJSON_GetArrayItem(gs, 0)->valuestring);

@@ -299,7 +299,7 @@ static void sweep_orphans(void) { if (store_get("dlDir", "")[0]) return; char di
     struct stat st; if (used || stat(path, &st) != 0 || now - st.st_mtime < 600) continue;
     if (!remove(path)) { n++; b += st.st_size; fprintf(stderr, "[dl] orphans: deleted %s (%lld MB, no download names it)\n", nm, (long long)st.st_size / 1000000); } }
   closedir(dd); if (n) fprintf(stderr, "[dl] orphans: %d files, %lld MB freed\n", n, b / 1000000); }
-void ph_dl_tick(void) { pv_tick(); /* (a finished download's previews, then its "Downloaded") */
+void ph_dl_tick(void) { { extern void autodl_tick(void); autodl_tick(); } pv_tick(); /* (a finished download's previews, then its "Downloaded") */
   { static int swept; if (!swept && app_now() > 60) { swept = 1; load(); sweep_orphans(); } }
   notify_tick(); sv_update();
   load(); if (asking && !ph_sheet_on() && app_now() - askAt > 0.8) choices_cb(1); /* put away unanswered: they wait for Wi-Fi */

@@ -43,6 +43,8 @@ static const Opt LANGS[] = { { "", "Off" }, { "eng", "English" }, { "ara", "Arab
   { "glg", "Galician" }, { "geo", "Georgian" }, { "hun", "Hungarian" }, { "ice", "Icelandic" }, { "ind", "Indonesian" }, { "kur", "Kurdish" }, { "lav", "Latvian" }, { "lit", "Lithuanian" }, { "mac", "Macedonian" }, { "may", "Malay" }, { "mal", "Malayalam" },
   { "mon", "Mongolian" }, { "nor", "Norwegian" }, { "per", "Persian" }, { "srp", "Serbian" }, { "sin", "Sinhala" }, { "slo", "Slovak" }, { "slv", "Slovenian" }, { "tgl", "Tagalog" }, { "tam", "Tamil" }, { "tel", "Telugu" }, { "tha", "Thai" }, { "ukr", "Ukrainian" }, { "urd", "Urdu" }, { "vie", "Vietnamese" } }; /* (every language the subtitles know, as the TV) */
 static const Opt DTAPS[] = { { "0", "Seek step" }, { "5", "5 s" }, { "10", "10 s" }, { "15", "15 s" }, { "20", "20 s" }, { "30", "30 s" } }; /* fork: double-tap seek time */
+static const Opt NEXTN[] = { { "off", "Off" }, { "1", "1 episode" }, { "2", "2 episodes" }, { "3", "3 episodes" }, { "5", "5 episodes" }, { "10", "10 episodes" } }; /* fork: keep the next N episodes downloaded */
+static const Opt KEEPW[] = { { "off", "Keep" }, { "0", "Right away" }, { "1", "After 1 day" }, { "7", "After 7 days" }, { "30", "After 30 days" } }; /* fork: delete watched downloads */
 static const Opt GSENS[] = { { "0.6", "Low" }, { "1", "Normal" }, { "1.5", "High" }, { "2", "Very high" } }; /* fork: gesture sensitivity */
 static const Opt SEEK[] = { { "5", "5 s" }, { "10", "10 s" }, { "15", "15 s" }, { "20", "20 s" }, { "30", "30 s" } };
 static const Opt DLQ[] __attribute__((unused)) = { { "small", "Smaller files" }, { "balanced", "Balanced" }, { "best", "Best quality" } };
@@ -328,6 +330,8 @@ static float dl_page(float y) {
   y = grp_end();
     gfx_offset_pop(); gfx_opacity_pop(); gfx_clip_pop(); if (ak < 0.95f) hit_trim(hn);
     y = top + (y - top) * ak + (1 - ak) * 60; }
+  /* fork: automatic: the next episodes, and clearing the watched */
+  y += head(y, T("Automatic")); grp(y, 2); ch_row(y, T("Keep the next episodes downloaded"), NULL, "dlNextN", NEXTN, N(NEXTN), "off"); y += RH; ch_row(y, T("Delete watched downloads"), NULL, "dlKeepWatched", KEEPW, N(KEEPW), "off"); y = grp_end();
   /* the network */
   y += head(y, T("Network")); grp(y, 2);
   sw_row(y, T("Wi-Fi only"), NULL, "dlWifi", 0); y += RH;

@@ -919,6 +919,8 @@ static int ep_special(const cJSON *v) { const cJSON *se = cJSON_GetObjectItemCas
 static int ep_index(const cJSON *videos, const char *vid) { int k = 0; const cJSON *v; cJSON_ArrayForEach(v, videos) { if (!strcmp(js_str(v, "id", ""), vid)) return k; k++; } return -1; }
 static int ep_flag(const cJSON *l, const cJSON *videos, const char *vid) {
   int k = ep_index(videos, vid); if (k < 0 || k >= WATCH_MAX) return 0; static int flags[WATCH_MAX]; lib_ep_watched_map(l, videos, flags); return flags[k]; }
+/* fork: one episode's watched mark (library state, Trakt's marks), from the cached episode list: 1 / 0, or -1 when not known */
+int lib_episode_is_watched(const char *id, const char *vid) { cJSON *l = lib_get(id); int slot = meta_slot("series", id); if (!l || slot < 0) return -1; const cJSON *videos = js_arr(metaMem[slot].meta, "videos"); return videos ? ep_flag(l, videos, vid) : -1; }
 static void place_wait(cJSON *l, const char *vid) { lib_set_progress(js_str(l, "_id", ""), NULL, vid, 1, 0, 1); }
 static void place_drop(cJSON *l) { cJSON *s = cJSON_GetObjectItemCaseSensitive(l, "state"); if (!s) return;
   cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset"); cJSON_AddNumberToObject(s, "timeOffset", 0); cJSON_DeleteItemFromObjectCaseSensitive(s, "duration"); cJSON_AddNumberToObject(s, "duration", 0); lib_save(l); }
