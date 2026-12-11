@@ -1,6 +1,6 @@
-# Origin Fork (Android phone)
+# Stremio Origin, customised fork (Android phone)
 
-Customised fork of Stremio Origin for Android phones. Upstream: https://github.com/stremio-origin/android-phone (GPL-3.0; all upstream licence and notices kept). The fork installs as **Origin Fork** (`app.stremioorigin.phone.fork`) next to the official app. Self-update is disabled (`SB_FORK`).
+Customised fork of Stremio Origin for Android phones. Upstream: https://github.com/stremio-origin/android-phone (GPL-3.0; all upstream licence and notices kept). The fork installs as **Stremio Origin** (`app.stremioorigin.phone.fork`) (its own app ID, so it can sit next to the official app or replace it; it never self-updates). Self-update is disabled (`SB_FORK`).
 
 Not changed: the C core, SDL2/GLES2 UI, libVLC, the torrent engine, the Gopeed downloader. No authentication, subscription or entitlement logic was touched.
 
