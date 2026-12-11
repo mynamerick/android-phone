@@ -1,0 +1,11 @@
+# Fork: keep shell scripts and sources LF on Windows checkouts (Docker/CI build on Linux).
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ttf binary
+*.otf binary
+*.ogg binary
+*.wav binary
+*.so binary
+*.apk binary
+*.jks binary
