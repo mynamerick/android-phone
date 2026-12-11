@@ -99,6 +99,8 @@ static int key_from_phone(const char *raw) {
   return 1;
 }
 
+int tmdb_key_save(const char *raw) { return key_from_phone(raw); } /* fork: the same check and keep, from the phone's own settings */
+
 /* ---- the work queue ------------------------------------------------------------------------------ */
 enum { E_OK = 0, E_BADKEY, E_NET };
 typedef struct Job { struct Job *next; char type[8], id[16], lang[8], key[420]; int light, err; unsigned gen; Loc *v; int none; } Job;

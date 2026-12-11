@@ -9,6 +9,7 @@
 #include <pthread.h>
 #include <sys/stat.h>
 #include <errno.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <strings.h>
 #include "phone/phone.h"
@@ -31,7 +32,7 @@ int pplat_on_wifi(void); static int asking; static double askAt; static void cho
 static int wifi_now(void) { static double at = -9; static int w = 1; if (app_now() - at > 2) { at = app_now(); w = pplat_on_wifi(); } return w; } /* (asked every couple of seconds)
  */
 static void ask_data(void); static int find(const char *id, const char *vid); static int is_p2p(const Dl *d); int p2p_unsteady(void);
-#define MAXD 64
+#define MAXD 200 /* fork: was 64 */
 #define NEWWAIT(d) do { if (!store_bool("dlWifi", 0) && !wifi_now()) (d)->wifi = 2; } while (0) /* (held until answered) */
 static Dl D[MAXD]; static int nd, loaded;
 static void q_push(int i); static void q_next(void);
@@ -188,7 +189,7 @@ static void td_tick(void) { extern int player_torrent(void); static int tok;
 float ph_dl_fraction(const char *id, const char *vid) { load(); int i = find(id, vid && *vid ? vid : id); if (i < 0 || !D[i].seq || D[i].size <= 0) return -1; return D[i].state == DL_DONE ? 1 : (float)((double)D[i].got / D[i].size); } /* the part on the phone, from the start */
 int ph_dl_offline(void) { return lf_net() == LF_NET_NONE; }
 /* (no words for why it waits: its state alone; fork: a missing stream with no connection says so) */
-const char *ph_dl_wait_word(const Dl *d) { if (d->state == DL_NOSTREAM && (d->why || ph_dl_offline())) return T("No internet connection: tap to try again"); return NULL; }
+const char *ph_dl_wait_word(const Dl *d) { if (d->why == 2 && (d->state == DL_QUEUED || d->state == DL_FAILED)) return T("Not enough storage: free some space"); if (d->why == 3 && d->state == DL_FAILED) return T("File missing: tap to download again"); if (d->state == DL_NOSTREAM && (d->why || ph_dl_offline())) return T("No internet connection: tap to try again"); return NULL; }
 int ph_dl_after_film(const Dl *d) { extern int player_torrent(void); return d->state == DL_QUEUED && is_p2p(d) && player_torrent(); } /* a torrent waiting for the film's torrent to end */
 int ph_dl_peers(const Dl *d, char *out, int cap) { int i = (int)(d - D), L = i >= 0 && i < nd && is_p2p(d) ? lane_of(i) : -1; if (L < 0 && i >= 0 && i < nd && is_p2p(d)) { char k2[200]; key_of(i, k2, sizeof k2); for (int k = 0; k < NL; k++) if (TDL[k].ahead && !strcmp(TDL[k].key, k2)) L = k; } if (L < 0) return 0; /* (the film taking it: its lane still) */ /* its peers alone ("12 peers"; its speed is its own, beside) */
   uint32_t pe = 0; double r; char ln[160]; if (TDL[L].fx ? p2p_fetch_stats(TDL[L].fx, &pe, &r) : (p2p_peer_line(ln, sizeof ln) && (pe = (uint32_t)atoi(ln)) > 0)) { if (pe) { char n[16]; snprintf(n, sizeof n, "%u", pe); snprintf(out, cap, "%s", T1("{n} peers", "n", n)); return 1; } }
@@ -202,6 +203,11 @@ static void drop_pack(int i) { Dl *d = &D[i]; fprintf(stderr, "[dl] %s %s is %ll
 /* the settings: where files go, how many at once, Wi-Fi only */
 int pplat_on_wifi(void);
 static void dl_dir(char *dir, size_t c) { const char *u = store_get("dlDir", ""); if (*u && (mkdir(u, 0755) == 0 || errno == EEXIST)) { snprintf(dir, c, "%s", u); return; } snprintf(dir, c, "%s/downloads", store_data_dir()); mkdir(dir, 0755); }
+static void verify_files(void);
+#define RESERVE (600LL << 20) /* fork: kept free: a download that would eat into it waits */
+long long ph_dl_free(void) { char dir[600]; dl_dir(dir, sizeof dir); struct statvfs v; return statvfs(dir, &v) ? -1 : (long long)v.f_bavail * (long long)v.f_frsize; }
+static long long free_cached(void) { static double at = -9; static long long f = -1; if (app_now() - at > 3) { at = app_now(); f = ph_dl_free(); } return f; }
+static void space_toast(void) { static double at = -99; if (app_now() - at > 60) { at = app_now(); toast(T("Not enough storage: downloads wait until there is room"), 3200, NULL); } }
 static int at_once(void) { int n = atoi(store_get("dlAtOnce", "0")); return n > 0 ? n : NL; } /* (all: as many lanes as there are) */
 static int net_ok(void) { static double at; static int ok = 1; if (!store_bool("dlWifi", 0)) return 1; if (app_now() - at > 3) { at = app_now(); ok = pplat_on_wifi(); } return ok; } /* (asked every few seconds) */
 int ph_dl_waiting_wifi(void) { if (!net_ok()) return 1; if (wifi_now()) return 0; for (int i = 0; i < nd; i++) if (D[i].wifi) return 1; return 0; }
@@ -214,14 +220,14 @@ static void eng_tick(const sbdl_api *e) {
     else if (ok && d->held) { if (run < lim) { e->resume(d->gid); d->held = 0; d->state = DL_RUNNING; d->userAt = app_now(); run++; changed = 1; } } }
   for (int i = 0; i < nd; i++) { Dl *d = &D[i];
     if (d->held) continue;
-    if (d->state == DL_QUEUED && !d->gid[0] && d->url[0] && !is_p2p(d)) { if (!ok || run >= lim || d->wifi == 2 || (d->wifi == 1 && !wifi_now())) continue; run++; /* (asked about, or waiting for Wi-Fi) */ char id[48] = ""; if (e->add(d->url, dir, "", "User-Agent: Mozilla/5.0 (Linux; Android 14) StremioOrigin/0.1\n", id, sizeof id) == 0 && id[0]) { d->seq = ph_dl_in_order(); snprintf(d->gid, sizeof d->gid, "%s", id); d->state = DL_RUNNING; fprintf(stderr, "[dl] engine took %s %s\n", d->id, d->ep); } else d->state = DL_FAILED; changed = 1; continue; }
+    if (d->state == DL_QUEUED && !d->gid[0] && d->url[0] && !is_p2p(d)) { { long long fr = free_cached(); if (fr >= 0 && fr < (d->size > 0 ? d->size - d->got : 0) + RESERVE) { if (d->why != 2) { d->why = 2; space_toast(); changed = 1; } continue; } if (d->why == 2) { d->why = 0; changed = 1; } } /* fork: no room: it waits, saying so */ if (!ok || run >= lim || d->wifi == 2 || (d->wifi == 1 && !wifi_now())) continue; run++; /* (asked about, or waiting for Wi-Fi) */ char id[48] = ""; if (e->add(d->url, dir, "", "User-Agent: Mozilla/5.0 (Linux; Android 14) StremioOrigin/0.1\n", id, sizeof id) == 0 && id[0]) { d->seq = ph_dl_in_order(); snprintf(d->gid, sizeof d->gid, "%s", id); d->state = DL_RUNNING; fprintf(stderr, "[dl] engine took %s %s\n", d->id, d->ep); } else d->state = DL_FAILED; changed = 1; continue; }
     if (!d->gid[0] || d->state == DL_DONE) continue;
     sbdl_stat st; memset(&st, 0, sizeof st); if (e->stat(d->gid, &st)) { if (app_now() - eAt < 15) continue; /* still reloading its tasks */ d->gid[0] = 0; if (d->state != DL_PAUSED) d->state = DL_QUEUED; changed = 1; continue; } /* the engine lost it: handed over again */
     d->got = st.done; if (st.total > 0) d->size = st.total; if (st.total > 0 && too_big(d)) { drop_pack(i); return; } d->speed = st.speed; d->conns = st.connections; if (st.path[0] && strcmp(d->file, st.path)) { snprintf(d->file, sizeof d->file, "%s", st.path); changed = 1; }
     int ns = st.state == SBDL_DONE ? DL_DONE : st.state == SBDL_PAUSED ? DL_PAUSED : st.state == SBDL_ERROR ? DL_FAILED : st.state == SBDL_WAIT ? DL_QUEUED : DL_RUNNING;
     if (d->state == DL_PAUSED && ns == DL_QUEUED) continue; /* paused by hand: the engine's waiting is still paused */
     if (app_now() - d->userAt < 4 && ns != DL_DONE && ((d->state == DL_PAUSED) != (ns == DL_PAUSED))) continue; /* a pause or resume just asked: the engine takes a moment to follow */
-    if (ns != d->state) { if (ns == DL_DONE) { done_later(d); fprintf(stderr, "[dl] done %s %s (%lld bytes)\n", d->id, d->ep, d->size); } if (ns == DL_FAILED) fprintf(stderr, "[dl] stopped %s: %s\n", d->id, st.err); d->state = ns; changed = 1; } }
+    if (ns != d->state) { if (ns == DL_DONE) { done_later(d); fprintf(stderr, "[dl] done %s %s (%lld bytes)\n", d->id, d->ep, d->size); } if (ns == DL_FAILED) { fprintf(stderr, "[dl] stopped %s: %s\n", d->id, st.err); { long long f2 = ph_dl_free(); if (f2 >= 0 && f2 < (300LL << 20)) d->why = 2; } } d->state = ns; changed = 1; } }
   if (changed || app_now() - savedAt > 5) save(); }
 /* the phone's notification while something downloads: one title (or how many), how far all of it is, how fast and
    how long left; asked once a second, gone when nothing downloads any more */
@@ -302,7 +308,7 @@ static void sweep_orphans(void) { if (store_get("dlDir", "")[0]) return; char di
     struct stat st; if (used || stat(path, &st) != 0 || now - st.st_mtime < 600) continue;
     if (!remove(path)) { n++; b += st.st_size; fprintf(stderr, "[dl] orphans: deleted %s (%lld MB, no download names it)\n", nm, (long long)st.st_size / 1000000); } }
   closedir(dd); if (n) fprintf(stderr, "[dl] orphans: %d files, %lld MB freed\n", n, b / 1000000); }
-void ph_dl_tick(void) { { extern void autodl_tick(void); autodl_tick(); } pv_tick(); /* (a finished download's previews, then its "Downloaded") */
+void ph_dl_tick(void) { { extern void autodl_tick(void); autodl_tick(); } { static double vAt = -99; if (app_now() - vAt > 20) { vAt = app_now(); load(); verify_files(); } } pv_tick(); /* (a finished download's previews, then its "Downloaded") */
   { static int swept; if (!swept && app_now() > 60) { swept = 1; load(); sweep_orphans(); } }
   notify_tick(); sv_update();
   load(); if (asking && !ph_sheet_on() && app_now() - askAt > 0.8) choices_cb(1); /* put away unanswered: they wait for Wi-Fi */
@@ -458,7 +464,13 @@ int ph_dl_play_any(int i) { load(); if (i < 0 || i >= nd) return 0; if (D[i].sta
   Stream st; memset(&st, 0, sizeof st); snprintf(st.url, sizeof st.url, "%s", d->url); snprintf(st.title, sizeof st.title, "%s", d->ep[0] ? d->ep : d->name); const char *nl = strchr(d->info, '\n'); snprintf(st.addon, sizeof st.addon, "%.*s", nl ? (int)(nl - d->info) : 0, d->info);
   if (nl) { const char *n2 = strchr(nl + 1, '\n'); snprintf(st.name, sizeof st.name, "%.*s", n2 ? (int)(n2 - nl - 1) : (int)strlen(nl + 1), nl + 1); }
   app_play(&st, d->type, d->id, d->vid, 0); return 1; }
-void ph_dl_play(int i) { load(); if (i < 0 || i >= nd || D[i].state != DL_DONE) return; Dl *d = &D[i];
+/* fork: a finished download whose file is gone (or empty) is no longer "Downloaded": it says so and can be fetched again.
+   (The folder itself missing, a card out of the phone: left alone.) */
+static void verify_files(void) { int ch = 0; for (int i = 0; i < nd; i++) { Dl *d = &D[i]; if (d->state != DL_DONE || !d->file[0]) continue; struct stat sb;
+    if (stat(d->file, &sb) == 0) { if (sb.st_size > 0) continue; } else { char dp[620]; snprintf(dp, sizeof dp, "%s", d->file); char *sl = strrchr(dp, '/'); if (sl) { *sl = 0; if (access(dp, F_OK) != 0) continue; } }
+    fprintf(stderr, "[dl] %s %s: its file is gone\n", d->id, d->ep); d->state = DL_FAILED; d->why = 3; d->got = 0; d->gid[0] = 0; d->file[0] = 0; ch = 1; }
+  if (ch) save(); }
+void ph_dl_play(int i) { load(); if (i < 0 || i >= nd || D[i].state != DL_DONE) return; { struct stat sb0; if (D[i].file[0] && stat(D[i].file, &sb0) != 0) { toast(T("That file is missing"), 2200, NULL); verify_files(); return; } } Dl *d = &D[i];
   Stream st; memset(&st, 0, sizeof st); snprintf(st.url, sizeof st.url, "file://%s", d->file); snprintf(st.name, sizeof st.name, "%s", T("Downloaded")); snprintf(st.title, sizeof st.title, "%s", d->ep[0] ? d->ep : d->name);
   app_play(&st, d->type, d->id, d->vid, 0); }
 /* Play on TV: a finished download, served from the phone to the TV (phone/cast.c, phone/lanfile.c); no TV connected:
@@ -510,7 +522,7 @@ void ph_download_items(const Item *its, int n, const char *group) {
   if (!added) { toast(T("Already downloaded"), 1600, NULL); return; }
   save(); if (pb[0]) ph_fly(pb, 3); notify_now(); notify_tick(); q_next(); ask_data(); { void pplat_ask_notifications(void); pplat_ask_notifications(); } }
 void ph_download_many(const Item *it, const char *const *vids, const char *const *eps, int n) { ph_download_group(it, vids, eps, n, ""); }
-void ph_dl_retry(int i) { load(); if (i < 0 || i >= nd) return; if (!D[i].url[0] || D[i].state == DL_NOSTREAM) { D[i].state = DL_CHOOSING; q_push(i); q_next(); save(); } else ph_dl_pause(i); }
+void ph_dl_retry(int i) { load(); if (i < 0 || i >= nd) return; if (D[i].why == 3) { D[i].why = 0; D[i].got = 0; if (D[i].url[0]) D[i].state = DL_QUEUED; else { D[i].state = DL_CHOOSING; q_push(i); q_next(); } save(); return; } /* (its file was gone: fetched again) */ if (!D[i].url[0] || D[i].state == DL_NOSTREAM) { D[i].state = DL_CHOOSING; q_push(i); q_next(); save(); } else ph_dl_pause(i); }
 void ph_download(const Item *it, const char *vid, const char *ep) {
   if (ph_dl_auto()) { const char *v[1] = { vid }, *e[1] = { ep }; ph_download_many(it, v, e, 1); return; } /* (its own setting, apart from playing's best stream) */
   ph_streams_download(it, vid, ep);

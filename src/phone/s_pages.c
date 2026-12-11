@@ -134,9 +134,9 @@ static const char *st_word(int st) { return st == DL_RUNNING ? T("Downloading") 
 static void bytes_s(double b, char *o, size_t c) { if (b >= 1e9) snprintf(o, c, "%.1f GB", b / 1e9); else snprintf(o, c, "%.0f MB", b / 1e6); }
 /* per card or row, by its key: its swipe, its shown numbers (read once a second: no digits racing), its eased bar */
 typedef struct { char k[260]; Scroll s; float sx, sv; int drag, past, gone; double goneAt, readAt; float svPad; long long got, size, spd; int conns, nconns; Tween bar, paused, sel, pastT, lift; double fx0; int live; } DlRow;
-static DlRow DR[96]; static int nDR;
+static DlRow DR[320]; static int nDR;
 static DlRow *dr(const char *k) { for (int i = 0; i < nDR; i++) if (!strcmp(DR[i].k, k)) { DR[i].live = 1; return &DR[i]; }
-  int f = nDR < 96 ? nDR++ : -1; if (f < 0) { for (int i = 0; i < 96; i++) if (!DR[i].live) { f = i; break; } if (f < 0) f = 0; }
+  int f = nDR < 320 ? nDR++ : -1; if (f < 0) { for (int i = 0; i < 320; i++) if (!DR[i].live) { f = i; break; } if (f < 0) f = 0; }
   memset(&DR[f], 0, sizeof DR[f]); snprintf(DR[f].k, sizeof DR[f].k, "%s", k); DR[f].live = 1; return &DR[f]; }
 static void dr_read(DlRow *r, long long got, long long size, long long spd, int force) { if (force || !r->readAt || app_now() - r->readAt > 1.0) { r->readAt = app_now(); r->got = got; r->size = size; r->spd = spd; r->conns = r->nconns; } }
 /* the seasons shown open; what is picked in Select */
@@ -151,10 +151,10 @@ static int is_show(const Dl *d) { return !ph_dl_group_is_coll(d) && !strcmp(d->t
 static int dl_season(const Dl *o) { const char *c = strrchr(o->vid, ':'); if (!c) return 0; const char *p = c - 1; while (p > o->vid && *p != ':') p--; return *p == ':' ? atoi(p + 1) : 0; }
 static int dl_epno(const Dl *o) { const char *c = strrchr(o->vid, ':'); return c ? atoi(c + 1) : 0; }
 static void grp_key(const Dl *d, char *k, size_t c) { if (ph_dl_group_is_coll(d)) snprintf(k, c, "%s", d->group); else if (is_show(d)) snprintf(k, c, "%s|*", d->id); else snprintf(k, c, "%s|%s", d->id, d->group); } /* (a collection's films: one group across their titles) */
-static int selMode; static Tween selT; static char selK[128][110]; static int nSel;
+static int selMode; static Tween selT; static char selK[256][110]; static int nSel;
 static void sel_key(const Dl *d, char *k, size_t c) { snprintf(k, c, "%s|%s", d->id, d->vid); }
 static int is_sel(const Dl *d) { char k[110]; sel_key(d, k, sizeof k); for (int i = 0; i < nSel; i++) if (!strcmp(selK[i], k)) return 1; return 0; }
-static void sel_set(const Dl *d, int on) { char k[110]; sel_key(d, k, sizeof k); for (int i = 0; i < nSel; i++) if (!strcmp(selK[i], k)) { if (!on) { memmove(selK[i], selK[i + 1], (size_t)(nSel - i - 1) * sizeof selK[0]); nSel--; } return; } if (on && nSel < 128) snprintf(selK[nSel++], 110, "%s", k); }
+static void sel_set(const Dl *d, int on) { char k[110]; sel_key(d, k, sizeof k); for (int i = 0; i < nSel; i++) if (!strcmp(selK[i], k)) { if (!on) { memmove(selK[i], selK[i + 1], (size_t)(nSel - i - 1) * sizeof selK[0]); nSel--; } return; } if (on && nSel < 256) snprintf(selK[nSel++], 110, "%s", k); }
 static int same_grp(const Dl *a, const Dl *b) { if (is_show(a) && is_show(b)) return !strcmp(a->id, b->id); return !strcmp(a->group, b->group) && (ph_dl_group_is_coll(a) || !strcmp(a->id, b->id)); }
 static int grp_count(const Dl *d) { int n = 0; for (int j = 0; j < ph_dl_count(); j++) if (same_grp(ph_dl_get(j), d)) n++; return n; }
 static int grp_all_sel(const Dl *d) { for (int j = 0; j < ph_dl_count(); j++) { const Dl *o = ph_dl_get(j); if (same_grp(o, d) && !is_sel(o)) return 0; } return 1; }
@@ -257,17 +257,17 @@ static float dl_card(int i, float y, float ink) {
   const Dl *d = ph_dl_get(i); int n = ph_dl_count(); float x = PAD, w = SB_W - 2 * PAD; char key[260]; grp_key(d, key, sizeof key);
   int ne = d->group[0] || is_show(d) ? grp_count(d) : 1, grp = ne > 1, emin = 9999, emax = 0, nseas = 0, lastSe = -1, show = is_show(d);
   static int mem[1024]; int nm = 0; static int seasSeen[64];
-  long long got = 0, size = 0, spd = 0; int conns = 0, cnt = 0, done = 0, run = 0, choose = 0, bad = 0, paused = 0;
+  long long got = 0, size = 0, spd = 0; int conns = 0, cnt = 0, done = 0, run = 0, choose = 0, bad = 0, paused = 0, nosp = 0;
   for (int j = 0; j < n; j++) { const Dl *o = ph_dl_get(j); if (grp ? !same_grp(o, d) : j != i) continue; cnt++; long long os = o->size; got += o->state == DL_DONE ? os : o->got; size += os; if (o->state == DL_RUNNING) { spd += o->speed; conns += o->conns; }
-    done += o->state == DL_DONE || o->state == DL_INPACK; run += o->state == DL_RUNNING || o->state == DL_QUEUED; choose += o->state == DL_CHOOSING; bad += o->state == DL_NOSTREAM || o->state == DL_FAILED; paused += o->state == DL_PAUSED;
+    done += o->state == DL_DONE || o->state == DL_INPACK; run += o->state == DL_RUNNING || (o->state == DL_QUEUED && o->why != 2); nosp += o->why == 2 && (o->state == DL_QUEUED || o->state == DL_FAILED); choose += o->state == DL_CHOOSING; bad += o->state == DL_NOSTREAM || o->state == DL_FAILED; paused += o->state == DL_PAUSED;
     const char *c = strrchr(o->vid, ':'); int e = c ? atoi(c + 1) : 0; if (e < emin) emin = e; if (e > emax) emax = e;
     if (grp && show && nm < 1024) { int k = nm++; while (k > 0 && (dl_season(ph_dl_get(mem[k - 1])) > dl_season(o) || (dl_season(ph_dl_get(mem[k - 1])) == dl_season(o) && dl_epno(ph_dl_get(mem[k - 1])) > dl_epno(o)))) { mem[k] = mem[k - 1]; k--; } mem[k] = j; } } /* (a series: its episodes in season order) */
   if (grp && show) for (int q = 0; q < nm; q++) { int se = dl_season(ph_dl_get(mem[q])); if (se != lastSe) { nseas++; lastSe = se; } }
   (void)seasSeen;
   DlRow *R = dr(grp ? key : d->vid); int st = grp ? (done == cnt ? DL_DONE : run ? DL_RUNNING : choose ? DL_CHOOSING : paused ? DL_PAUSED : bad ? DL_FAILED : DL_PAUSED) : d->state;
-  static int lastSt[96]; int ri = (int)(R - DR); R->nconns = conns; dr_read(R, got, size, spd, lastSt[ri] != st); lastSt[ri] = st; /* (a change of state: read at once) */
+  static int lastSt[320]; int ri = (int)(R - DR); R->nconns = conns; dr_read(R, got, size, spd, lastSt[ri] != st); lastSt[ri] = st; /* (a change of state: read at once) */
   /* how open: the season's episodes slide down under it */
-  int open = grp && is_open(key); static Tween opT[96]; tween_to(&opT[ri], open ? 1 : 0, 0.34f, EASE_WEB); tween_tick(&opT[ri], phDt); float ok = opT[ri].v;
+  int open = grp && is_open(key); static Tween opT[320]; tween_to(&opT[ri], open ? 1 : 0, 0.34f, EASE_WEB); tween_tick(&opT[ri], phDt); float ok = opT[ri].v;
   float h = 236, rowH = 96, hdrH = 60, rowsH = cnt * rowH;
   if (grp && show) { rowsH = 0; int ls = -999; for (int q = 0; q < nm; q++) { int se = dl_season(ph_dl_get(mem[q])); if (se == ls) continue; ls = se; int c2 = 0; for (int z = 0; z < nm; z++) if (dl_season(ph_dl_get(mem[z])) == se) c2++; int si = se_idx(key, se); tween_to(&SE[si].t, SE[si].on ? 1 : 0, 0.3f, EASE_WEB); tween_tick(&SE[si].t, phDt); rowsH += c2 * rowH * SE[si].t.v; } rowsH += nseas * hdrH; }
   float extra = grp ? (rowsH + 12) * ok : 0;
@@ -288,7 +288,7 @@ static float dl_card(int i, float y, float ink) {
     char sub[200], c1[16]; if (grp) { snprintf(c1, sizeof c1, "%d", cnt); char r1[16], r2[16]; snprintf(r1, sizeof r1, "%d", emin); snprintf(r2, sizeof r2, "%d", emax);
       if (cg) snprintf(sub, sizeof sub, "%s", T1("{n} films", "n", c1)); else if (show) { char sn1[16], sn2[16]; snprintf(sn1, sizeof sn1, "%d", nseas); snprintf(sn2, sizeof sn2, "%d", lastSe); snprintf(sub, sizeof sub, "%s  \xc2\xb7  %s", nseas > 1 ? T1("{n} seasons", "n", sn1) : (lastSe > 0 ? T1("Season {n}", "n", sn2) : T("Episodes")), T1("{n} episodes", "n", c1)); } else snprintf(sub, sizeof sub, "%s  \xc2\xb7  %s", d->group, emax - emin + 1 == ne && emin > 0 ? T2("Episodes {a}\xe2\x80\x93{b}", "a", r1, "b", r2) : T1("{n} episodes", "n", c1)); } else snprintf(sub, sizeof sub, "%s", d->ep);
     if (sub[0]) text_draw(sub, tx, y + 26 + nl * 34, F_SMALL, 600, TXT2, 0, tw, ALIGN_START);
-    const char *stw; char sw[96]; if (grp) { char c2[16]; snprintf(c1, sizeof c1, "%d", done); snprintf(c2, sizeof c2, "%d", cnt); if (done == cnt) stw = T("Downloaded"); else if (choose) stw = T("Finding streams"); else if (run) { snprintf(sw, sizeof sw, "%s", T2("Downloading  {a} of {b}", "a", c1, "b", c2)); stw = sw; } else if (bad) stw = ph_dl_offline() ? T("No internet connection: open to try again") : T("Some have no stream: open to try again"); else stw = T("Paused"); } else stw = ph_dl_wait_word(d) ? ph_dl_wait_word(d) : st_word(st);
+    const char *stw; char sw[96]; if (grp) { char c2[16]; snprintf(c1, sizeof c1, "%d", done); snprintf(c2, sizeof c2, "%d", cnt); if (done == cnt) stw = T("Downloaded"); else if (choose) stw = T("Finding streams"); else if (run) { snprintf(sw, sizeof sw, "%s", T2("Downloading  {a} of {b}", "a", c1, "b", c2)); stw = sw; } else if (nosp) stw = T("Not enough storage: free some space"); else if (bad) stw = ph_dl_offline() ? T("No internet connection: open to try again") : T("Some have no stream: open to try again"); else stw = T("Paused"); } else stw = ph_dl_wait_word(d) ? ph_dl_wait_word(d) : st_word(st);
     int warm = st == DL_CHOOSING; uint32_t scol = st == DL_FAILED || st == DL_NOSTREAM ? RGB(0xef, 0x8f, 0x8a) : st == DL_RUNNING ? ACC2 : st == DL_DONE ? ACC3 : TXT2;
     { float sy0 = y + h - 118, pc = R->size > 0 && st != DL_DONE ? 100.0f * R->got / R->size : -1; char sl[140]; if (pc >= 0 && !grp) snprintf(sl, sizeof sl, "%s  \xc2\xb7  %d%%", stw, (int)pc); else snprintf(sl, sizeof sl, "%s", stw); /* its state, plain to see: a dot of its colour, the word, how far */
       if (warm) spinner(tx + 9, sy0 + text_line_height(F_SMALL) / 2.0f, 9); else gfx_circle(tx + 7, sy0 + text_line_height(F_SMALL) / 2.0f, 6, scol | 0xff000000u);

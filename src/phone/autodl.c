@@ -46,6 +46,7 @@ void autodl_episode_started(const char *id, const char *type, const char *name, 
   Item it; memset(&it, 0, sizeof it); snprintf(it.id, sizeof it.id, "%s", id); snprintf(it.type, sizeof it.type, "%s", type); snprintf(it.name, sizeof it.name, "%s", name ? name : ""); snprintf(it.poster, sizeof it.poster, "%s", poster ? poster : "");
   snprintf(it.background, sizeof it.background, "%s", js_str(meta, "background", ""));
   fprintf(stderr, "[autodl] %s: keeping the next %d episode(s) downloaded (%d new)\n", id, n, k);
+  { extern long long ph_dl_free(void); long long fr = ph_dl_free(); if (fr >= 0 && fr < (2LL << 30)) { fprintf(stderr, "[autodl] %s: not enough storage, nothing queued\n", id); return; } }
   ph_download_group(&it, vs, es, k, "");
 }
 
