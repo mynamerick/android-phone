@@ -1,0 +1,41 @@
+name: Fork build (APK)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "debug or release"
+        default: release
+  push:
+    tags: ["fork-v*"]
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t origin-fork-build -f tools/fork/docker/Dockerfile tools/fork
+      - name: Signing key (from repository secrets, never committed)
+        env:
+          KS_B64: ${{ secrets.FORK_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.FORK_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FORK_KEY_ALIAS }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/keys"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/keys/phone.jks"
+            printf 'storeFile=/root/origin-build/android/keys/phone.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' "$KS_PASS" "${KEY_ALIAS:-phone}" "$KS_PASS" > "$RUNNER_TEMP/keys/phone.properties"
+          fi
+      - name: Build
+        run: |
+          mkdir -p dist
+          KEYARGS=""; [ -f "$RUNNER_TEMP/keys/phone.properties" ] && KEYARGS="-v $RUNNER_TEMP/keys:/root/origin-build/android/keys:ro"
+          docker run --rm -v "$PWD":/src:ro -v origin-fork-work:/work -v "$PWD/dist":/out $KEYARGS origin-fork-build bash -c "
+            set -e
+            rsync -a --exclude build/ --exclude dist/ --exclude android-phone/app/build/ --exclude android-phone/.gradle/ /src/ /work/
+            cd /work && tools/fork/build-all.sh ${{ github.event.inputs.mode || 'release' }}
+            cp -f dist/*.apk /out/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: dist/*.apk
