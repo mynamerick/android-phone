@@ -375,8 +375,11 @@ static void ep_go(int a, int b) { (void)a; (void)b; if (E.busy) return; const ch
   for (int i = 0; i < E.n; i++) if (E.pick[i]) { snprintf(lb[n], 240, "S%d E%d  %s", E.ep[i].s, E.ep[i].e, E.ep[i].nm); v[n] = E.ep[i].id; e[n] = lb[n]; n++; if (s1 < 0) s1 = E.ep[i].s; else if (s1 != E.ep[i].s) mixed = 1; }
   if (!n) return;
   if (n == 1 && !ph_dl_auto()) { ph_sheet_close(); ph_streams_download(&E.it, v[0], e[0]); return; } /* one, downloads not choosing themselves: its streams */
-  char g[64]; char sn[12]; snprintf(sn, sizeof sn, "%d", s1); if (mixed) snprintf(g, sizeof g, "%s", T("Episodes")); else snprintf(g, sizeof g, "%s", T1("Season {n}", "n", sn));
-  ph_sheet_close(); if (n > 1 && !ph_dl_auto()) toast(T("Best stream for each: download one at a time to choose"), 3200, NULL); ph_download_group(&E.it, v, e, n, n > 1 ? g : ""); } /* to Downloads at once: their streams are found there */
+  (void)mixed; ph_sheet_close(); if (n > 1 && !ph_dl_auto()) toast(T("Best stream for each: download one at a time to choose"), 3200, NULL);
+  /* fork: each season its own group in Downloads (S2 and S3 picked together used to land under one "Episodes") */
+  { int ss[EPMAX], ns = 0; for (int i = 0; i < E.n; i++) if (E.pick[i]) { int k = 0; while (k < ns && ss[k] != E.ep[i].s) k++; if (k == ns) ss[ns++] = E.ep[i].s; }
+    for (int k = 0; k < ns; k++) { const char *sv[EPMAX], *se[EPMAX]; int m = 0; for (int i = 0, j = 0; i < E.n; i++) if (E.pick[i]) { if (E.ep[i].s == ss[k]) { sv[m] = v[j]; se[m] = e[j]; m++; } j++; }
+      char g[64], sn[12]; snprintf(sn, sizeof sn, "%d", ss[k]); snprintf(g, sizeof g, "%s", T1("Season {n}", "n", sn)); ph_download_group(&E.it, sv, se, m, n > 1 ? g : ""); } } } /* to Downloads at once: their streams are found there */
 static void epd_draw(float a) { ph_fly_ready(&E.it);
   if (!E.ready) ep_build(); float cw = SB_W - 2 * PAD;
   if (E.busy) { int fin = 0; ph_dl_choosing(NULL, NULL, &fin); if (fin) { E.busy = 0; ph_sheet_close(); return; } }
