@@ -32,7 +32,7 @@ int lf_resolve(const char *id, const char *vid, Stream *out) {
   return 1;
 }
 
-int lf_remote_allowed(int automatic, const char **why) {
+static int policy(int automatic, const char **why, int quiet) {
   const char *w = NULL; int net = lf_net();
   if (store_bool("lfOfflineOnly", 0)) w = T("Offline-only mode is on");
   else if (net == LF_NET_NONE) w = T("No internet connection");
@@ -40,14 +40,16 @@ int lf_remote_allowed(int automatic, const char **why) {
   else if (net == LF_NET_MOBILE && !store_bool("lfAllowMobile", 1)) w = T("Streaming over mobile data is turned off");
   else if (net == LF_NET_MOBILE && automatic && !store_bool("lfAutoMobile", 1)) w = T("Automatic streaming over mobile data is turned off");
   if (why) *why = w;
-  if (w) fprintf(stderr, "[localfirst] remote playback refused: %s\n", w);
+  if (w && !quiet) fprintf(stderr, "[localfirst] remote playback refused: %s\n", w);
   return w == NULL;
 }
+int lf_remote_allowed(int automatic, const char **why) { return policy(automatic, why, 0); }
+static int lf_remote_allowed_quiet(int automatic) { return policy(automatic, NULL, 1); }
 
 /* Pre-fetching the next episode's previews uses the network before anyone asked: only when its streams could be used
    and it is not already downloaded. */
 int lf_prefetch_ok(const char *id, const char *nextVid) {
-  Stream tmp;
-  if (sb_local_stream && sb_local_stream(id, nextVid, &tmp)) return 0;
-  return lf_remote_allowed(1, NULL);
+  extern int ph_dl_local_has(const char *id, const char *vid); /* a plain lookup: sb_local_stream shows a toast and starts a server, and this runs every frame */
+  if (ph_dl_local_has(id, nextVid)) return 0;
+  return lf_remote_allowed_quiet(1);
 }
