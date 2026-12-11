@@ -1595,6 +1595,9 @@ static void np_tick(void) {
 #ifdef SB_PHONE
   return; /* (a phone: its own next-episode previews, pre_* above, never two at once) */
 #endif
+#ifdef SB_PHONE
+  { extern int lf_prefetch_ok(const char *, const char *); if (P.next.has && !lf_prefetch_ok(P.id, P.next.vid)) return; } /* fork: no data spent ahead of time on an episode that is on the phone, or where streaming is off */
+#endif
   if (!P.open || !P.started || !P.live || P.isTrailer || P.isP2p || !P.next.has || !P.next.vid[0] || !prev_enabled() || !prev_available() || live_title()) return;
   double d = dur(); if (d < 600) return;
   if (strcmp(NP.vid, P.next.vid)) { if (video_time() < d * 0.8) return; np_stop(); snprintf(NP.vid, sizeof NP.vid, "%s", P.next.vid); sb_streams(P.type, NP.vid, np_part, np_done, (void *)(uintptr_t)NP.tok); return; } /* (at 80 %: once for that episode) */
@@ -1628,6 +1631,7 @@ static void pre_done(int total, void *ud) { (void)total; if (PR.stage != 1 || (u
 static void pre_tick(void) {
   if (PR.stage && strcmp(PR.forVid, P.vid)) pre_reset(); /* (another episode on: what was made ahead is kept, this one starts over) */
   if (!P.next.has || P.isTrailer || live_bcast() || !prev_enabled() || P.isP2p) return;
+  { extern int lf_prefetch_ok(const char *, const char *); if (!lf_prefetch_ok(P.id, P.next.vid)) return; } /* fork */
   double d = dur(), t = video_time();
   if (PR.stage == 0 && d > 300 && t > d * 0.8 && P.live && strcmp(PR.vid, P.next.vid)) { /* (as next_auto will: the same addon, group and kind first) */
     snprintf(P.nx.info, sizeof P.nx.info, "%s", P.sname); snprintf(P.nx.url, sizeof P.nx.url, "%s", P.st.url[0] ? P.st.url : P.url); snprintf(P.nx.addon, sizeof P.nx.addon, "%s", P.saddon); snprintf(P.nx.binge, sizeof P.nx.binge, "%s", P.st.binge);
@@ -1640,6 +1644,15 @@ static void next_auto(void) {
   mark_watched(); save_progress(1);
   char nv[SB_VID], info[700], url[SB_URL_MAX], addon[96], binge[96]; snprintf(nv, sizeof nv, "%s", P.next.vid); snprintf(info, sizeof info, "%s", P.sname); snprintf(url, sizeof url, "%s", P.st.url[0] ? P.st.url : P.url); snprintf(addon, sizeof addon, "%s", P.saddon); snprintf(binge, sizeof binge, "%s", P.st.binge);
   prepare(nv, 0, 0);
+#ifdef SB_PHONE
+  { /* fork: local-first. A finished download of the next episode plays at once, offline, no addon asked; with none,
+       the mobile-data / offline settings decide whether a stream may be looked for at all */
+    extern int lf_resolve(const char *, const char *, Stream *); extern int lf_remote_allowed(int, const char **);
+    Stream ls; const char *why = NULL;
+    if (lf_resolve(P.id, nv, &ls)) { play_stream(&ls, nv, 0); return; }
+    if (!lf_remote_allowed(1, &why)) { toast(why ? why : T("Streaming is off"), 3000, NULL); snprintf(closeVid, sizeof closeVid, "%s", nv); close_player(1, 0); return; }
+  }
+#endif
   snprintf(P.nx.vid, sizeof P.nx.vid, "%s", nv); snprintf(P.nx.info, sizeof P.nx.info, "%s", info); snprintf(P.nx.binge, sizeof P.nx.binge, "%s", binge); snprintf(P.nx.url, sizeof P.nx.url, "%s", url); snprintf(P.nx.addon, sizeof P.nx.addon, "%s", addon);
   set_status(T("Finding the closest source\xe2\x80\xa6")); P.nx.tok = ++nxTok; if (!P.nx.tok) P.nx.tok = ++nxTok; P.nx.until = now_() + 15;
   sb_streams(P.type, nv, nx_part, nx_done, (void *)(uintptr_t)P.nx.tok);

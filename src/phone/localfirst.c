@@ -1,0 +1,53 @@
+/* Fork addition: local-first playback policy (see localfirst.h). Settings live in the app's own store:
+     lfPreferLocal (1)   play a finished download ahead of any stream
+     lfAllowFallback (1) stream when there is no local copy
+     lfAllowMobile (1)   stream over mobile data
+     lfAutoMobile (1)    automatic next-episode streaming over mobile data
+     lfOfflineOnly (0)   never use the network for playback
+   Defaults keep upstream's behaviour except that downloads are now preferred everywhere. */
+#include <string.h>
+#include <stdio.h>
+#include "phone/localfirst.h"
+#include "core/store.h"
+#include "core/i18n.h"
+
+extern const char *crashrep_net(void);
+
+int lf_net(void) {
+  const char *n = crashrep_net();
+  if (!n || !*n || !strcmp(n, "?")) return LF_NET_UNKNOWN;
+  if (!strncmp(n, "none", 4) || strstr(n, "no internet")) return LF_NET_NONE;
+  if (!strncmp(n, "mobile", 6)) return LF_NET_MOBILE;
+  return LF_NET_WIFI;
+}
+
+int lf_stream_is_local(const Stream *s) {
+  return !strncmp(s->url, "file:", 5) || !strncmp(s->url, "http://127.0.0.1", 16);
+}
+
+int lf_resolve(const char *id, const char *vid, Stream *out) {
+  if (!store_bool("lfPreferLocal", 1) || !sb_local_stream) return 0;
+  if (!sb_local_stream(id, vid, out)) return 0;
+  fprintf(stderr, "[localfirst] %s %s: playing the local copy, no stream looked for\n", id, vid ? vid : "");
+  return 1;
+}
+
+int lf_remote_allowed(int automatic, const char **why) {
+  const char *w = NULL; int net = lf_net();
+  if (store_bool("lfOfflineOnly", 0)) w = T("Offline-only mode is on");
+  else if (net == LF_NET_NONE) w = T("No internet connection");
+  else if (!store_bool("lfAllowFallback", 1)) w = T("Streaming is turned off in settings");
+  else if (net == LF_NET_MOBILE && !store_bool("lfAllowMobile", 1)) w = T("Streaming over mobile data is turned off");
+  else if (net == LF_NET_MOBILE && automatic && !store_bool("lfAutoMobile", 1)) w = T("Automatic streaming over mobile data is turned off");
+  if (why) *why = w;
+  if (w) fprintf(stderr, "[localfirst] remote playback refused: %s\n", w);
+  return w == NULL;
+}
+
+/* Pre-fetching the next episode's previews uses the network before anyone asked: only when its streams could be used
+   and it is not already downloaded. */
+int lf_prefetch_ok(const char *id, const char *nextVid) {
+  Stream tmp;
+  if (sb_local_stream && sb_local_stream(id, nextVid, &tmp)) return 0;
+  return lf_remote_allowed(1, NULL);
+}

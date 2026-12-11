@@ -600,8 +600,13 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       const float SRH = RH * 0.84f, subX = PAD + 44 + 30; const char *limT = T("Slower than debrid, up to 500 MB extra per stream.");
       float limW = SB_W - PAD - 26 - subX, subH = pv ? SRH * tsub.v : 0, limH = pv && tlim.v > 0.005f ? (text_wrap_count(limT, limW, 3, F_SMALL - 2, 500, 0) * 28 + 16) * tlim.v * tsub.v : 0;
       const char *dataT = T("Uses more data, on mobile data too."); float dataH = pv && tsub.v > 0.005f ? (text_wrap_count(dataT, SB_W - 2 * PAD - 52, 2, F_SMALL - 2, 500, 0) * 28 + 6) * tsub.v : 0; /* (said under Previews while on: the data it takes) */
-      grp_h(y, (5 + pv) * RH + dataH + subH + limH);
+      grp_h(y, (10 + pv) * RH + dataH + subH + limH); /* fork: +5 rows, offline-first playback */
       sw_row(y, T("Auto-play next episode"), NULL, "enableNextVideo", 1); y += RH;
+      sw_row(y, T("Prefer downloaded content"), NULL, "lfPreferLocal", 1); y += RH; /* fork: offline-first playback (phone/localfirst.c) */
+      sw_row(y, T("Stream when not downloaded"), NULL, "lfAllowFallback", 1); y += RH;
+      sw_row(y, T("Stream over mobile data"), NULL, "lfAllowMobile", 1); y += RH;
+      sw_row(y, T("Auto next episode on mobile data"), NULL, "lfAutoMobile", 1); y += RH;
+      sw_row(y, T("Offline-only playback"), NULL, "lfOfflineOnly", 0); y += RH;
       ch_row(y, T("Skip intro and recap"), NULL, "skipIntro", SKIPO, N(SKIPO), "auto"); y += RH;
       ch_row(y, T("Seek step"), NULL, "seekStep", SEEK, N(SEEK), "10"); y += RH;
       if (pv) { sw_row(y, T("Previews on the seek bar"), NULL, "seekPreviews", 1); y += RH; }
