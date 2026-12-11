@@ -15,7 +15,7 @@ android {
     compileSdk 36
 
     defaultConfig {
-        applicationId 'app.stremioorigin.phone'
+        applicationId 'app.stremioorigin.phone.fork' /* fork: coexists with the official app; the Java namespace above stays, so JNI names and sources are untouched */
         minSdk 24
         targetSdk 35
         versionCode 10202 /* x*10000 + y*100 + z: always above the last (the train: 1.2) */

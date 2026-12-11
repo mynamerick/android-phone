@@ -173,6 +173,9 @@ static void on_releases(int st, const unsigned char *body, size_t len, void *ud)
 #endif
 }
 void update_check(int manual) {
+#ifdef SB_FORK
+  (void)manual; U.state = UPD_IDLE; return; /* fork: no automatic updater, official releases must never replace this build */
+#endif
   read_current();
   if (U.state == UPD_CHECKING || U.state == UPD_INSTALLING) return;
   const char *gh = getenv("SB_UPD_GH"); /* development: another release list (a local server) */
@@ -253,6 +256,9 @@ static void on_install(const char *payload, void *ud) {
   changed(); cJSON_Delete(j);
 }
 void update_install(void) {
+#ifdef SB_FORK
+  return; /* fork: see update_check */
+#endif
   if (app_now() - U.openAt < 0.9) return; /* the OK that opened this page */
   if (!U.has) { update_check(1); return; }
   if (U.state == UPD_INSTALLING) return;
