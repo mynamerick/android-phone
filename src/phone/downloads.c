@@ -18,6 +18,7 @@
 #include "core/i18n.h"
 #include "core/best.h"
 #include "phone/sbdl.h"
+#include "phone/localfirst.h"
 #include <dlfcn.h>
 
 /* the profile: small about 1.5 GB an hour, balanced about 4, best as the line allows; custom: the user's own */
@@ -185,7 +186,9 @@ static void td_tick(void) { extern int player_torrent(void); static int tok;
     if (!TDL[k].fx) { cl = k; td_cb_lane(NULL, T("Couldn\xe2\x80\x99t start the torrent engine"), 0); cl = 0; } return; } }
 /* a torrent downloading: "12 peers · 2.4 MB/s" (the player's line), "Finding peers…" before */
 float ph_dl_fraction(const char *id, const char *vid) { load(); int i = find(id, vid && *vid ? vid : id); if (i < 0 || !D[i].seq || D[i].size <= 0) return -1; return D[i].state == DL_DONE ? 1 : (float)((double)D[i].got / D[i].size); } /* the part on the phone, from the start */
-const char *ph_dl_wait_word(const Dl *d) { (void)d; return NULL; } /* (no words for why it waits: its state alone) */
+int ph_dl_offline(void) { return lf_net() == LF_NET_NONE; }
+/* (no words for why it waits: its state alone; fork: a missing stream with no connection says so) */
+const char *ph_dl_wait_word(const Dl *d) { if (d->state == DL_NOSTREAM && (d->why || ph_dl_offline())) return T("No internet connection: tap to try again"); return NULL; }
 int ph_dl_after_film(const Dl *d) { extern int player_torrent(void); return d->state == DL_QUEUED && is_p2p(d) && player_torrent(); } /* a torrent waiting for the film's torrent to end */
 int ph_dl_peers(const Dl *d, char *out, int cap) { int i = (int)(d - D), L = i >= 0 && i < nd && is_p2p(d) ? lane_of(i) : -1; if (L < 0 && i >= 0 && i < nd && is_p2p(d)) { char k2[200]; key_of(i, k2, sizeof k2); for (int k = 0; k < NL; k++) if (TDL[k].ahead && !strcmp(TDL[k].key, k2)) L = k; } if (L < 0) return 0; /* (the film taking it: its lane still) */ /* its peers alone ("12 peers"; its speed is its own, beside) */
   uint32_t pe = 0; double r; char ln[160]; if (TDL[L].fx ? p2p_fetch_stats(TDL[L].fx, &pe, &r) : (p2p_peer_line(ln, sizeof ln) && (pe = (uint32_t)atoi(ln)) > 0)) { if (pe) { char n[16]; snprintf(n, sizeof n, "%u", pe); snprintf(out, cap, "%s", T1("{n} peers", "n", n)); return 1; } }
@@ -474,6 +477,7 @@ static void q_next(void);
 static void on_best_status(const char *t, void *ud) { (void)t; (void)ud; }
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) { (void)r; (void)ud; int i = qAt > 0 ? qIdx[qAt - 1] : -1; qBusy = 0;
   if (i >= 0 && i < nd && D[i].state == DL_CHOOSING) {
+    D[i].why = (!s && ph_dl_offline()) ? 1 : 0;
     if (!s || (s->p2p ? !p2p_available() : strncmp(s->url, "http", 4) != 0)) { D[i].state = DL_NOSTREAM; }
     else { int dup = -1; for (int j = 0; j < nd; j++) if (j != i && !strcmp(D[j].url, s->url)) dup = j; /* the same file as another: a pack, kept once */
       if (dup >= 0) { D[i].state = DL_NOSTREAM; snprintf(D[i].url, sizeof D[i].url, "%s", s->url); D[i].state = DL_INPACK; }
