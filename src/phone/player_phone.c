@@ -71,6 +71,10 @@ void video_drag(float tx, float ty, float k);
 static Tween waitA, btnA; static int btnDir, btnJumps; static double btnAt; /* the ±10 buttons: how many taps in a row, which way */
 static double seekAt, heldT = -1, heldUntil; /* the last seek made here; the time the bar keeps showing until the film is there */ static double lockHold; static int swallowUp; /* the finger that unlocked: its lifting does nothing */ /* the finger on the lock since (0: not) */
 static struct { SDL_FingerID id, id2; int two; float x2, y2, d0; } Z; /* a second finger: the pinch that sizes the picture */
+/* fork: gesture settings (Settings > Gestures). Keys: gSeek gDown gBright gVol gDtap (1 = on), gDtapSecs (0 = the Seek step), gSens (multiplier), gEdge (1 = ignore swipes that start at the screen edges, where Android's own gestures live) */
+static float g_sens(void) { float v = (float)atof(store_get("gSens", "1")); return v < 0.3f ? 0.3f : v > 3 ? 3 : v; }
+static int g_edge(float x, float y) { if (!store_bool("gEdge", 1)) return 0; const float side = 44, bottom = 56; return x < side || x > SB_W - side || y > SB_H - bottom; }
+extern void player_seek_dir_n(int dir, int secs);
 static struct { int on, mode; float x0, y0, x, y, lx, ly, v0; double t0, lt; double scrub0; float vel; } G; /* mode: 0 undecided, 1 scrub, 2 brightness, 3 volume, 4 the bar, 5 the panel */
 
 static double openAt; /* when the player opened (its loading's hint waits a moment) */ static double dlHoldAt; /* the finger down on the download button since */
@@ -849,14 +853,18 @@ int phone_player_finger(const SDL_Event *e) {
     else if (G.mode == 5) { float d = G.ly - y; if (dragV->pos < 0 || dragV->pos > dragV->max) d *= 0.4f; dragV->pos += d; float dt = (float)(now - G.lt); if (dt > 0.001f) G.vel = G.vel * 0.3f + d / dt * 0.7f; }
     else if (!G.mode && hypotf(dx, dy) > 24 && !panel) {
       { extern int player_live_channel(void); if (fabsf(dx) > fabsf(dy) && player_live_channel() && player_live() && live_lineup_n() > 1) { G.mode = 30; G.lx = x; G.lt = now; return 1; } } /* a channel: sideways goes to the next or the one before */
-      if (fabsf(dx) > fabsf(dy) && !can_seek()) G.mode = 8; /* (loading: a sideways slide does nothing) */
+      if (g_edge(G.x0, G.y0)) G.mode = 8; /* fork: a swipe that starts where Android's own gestures start (back, home, recents) does nothing here */
+      else if (fabsf(dx) > fabsf(dy) && !store_bool("gSeek", 1)) G.mode = 8; /* fork: sideways seek is off */
+      else if (fabsf(dx) > fabsf(dy) && !can_seek()) G.mode = 8; /* (loading: a sideways slide does nothing) */
       else if (fabsf(dx) > fabsf(dy)) { G.mode = 1; hold_for_seek(); G.scrub0 = player_time(); scrubT = (float)G.scrub0; tween_to(&bubA, 1, 0.15f, EASE_CSS_EASE); } /* (the controls stay as they were: hidden, the bubble alone says where) */
       else if (dy < 0 && G.x0 > SB_W * 0.25f && G.x0 < SB_W * 0.75f) G.mode = 8; /* up from the middle: nothing (only a swipe down closes the player) */
+      else if (dy > 0 && !store_bool("gDown", 1)) G.mode = 8; /* fork: swipe down to close is off */
       else if (dy > 0 && (!player_live() || (G.x0 > SB_W * 0.25f && G.x0 < SB_W * 0.75f))) { { /* down closes it (loading: from anywhere; playing: from the middle, the sides being brightness and sound) */ cDir = 1; G.mode = 10; cMode = 1; cV = 0; G.y0 = y; G.lt = now; pplat_haptic_k(HK_TICK, 0.3f); } } /* from the middle (loading: anywhere), downwards: the player as a card under the finger */
+      else if (G.x0 < SB_W / 2 ? !store_bool("gBright", 1) : !store_bool("gVol", 1)) G.mode = 8; /* fork: brightness / volume swipe is off */
       else { G.mode = G.x0 < SB_W / 2 ? 2 : 3; lvlKind = G.mode; G.v0 = G.mode == 2 ? pplat_brightness(-1) : vBoost > 1.001f ? vBoost : pplat_volume(-1); lvl = G.v0; tween_to(&lvlA, 1, 0.15f, EASE_CSS_EASE); } }
-    if (G.mode == 1) { double d = player_dur(), span = d > 0 ? (d < 600 ? d : 600) : 0; scrubT = (float)(G.scrub0 + dx / SB_W * span); if (scrubT < 0) scrubT = 0; if (d > 0 && scrubT > d) scrubT = (float)d; }
-    else if (G.mode == 2) { lvl = clampf(G.v0 - dy / (SB_H * 0.6f), 0, 1); lvlDirty = 1; } /* (the meter follows at once; the screen's brightness is set a few times a second: each set lays the window out again) */
-    else if (G.mode == 3) { float was = lvl; lvl = clampf(G.v0 - dy / (SB_H * 0.6f), 0, 2); /* past the top: the boost, on the same meter */
+    if (G.mode == 1) { double d = player_dur(), span = d > 0 ? (d < 600 ? d : 600) : 0; scrubT = (float)(G.scrub0 + dx / SB_W * span * g_sens()); if (scrubT < 0) scrubT = 0; if (d > 0 && scrubT > d) scrubT = (float)d; }
+    else if (G.mode == 2) { lvl = clampf(G.v0 - dy * g_sens() / (SB_H * 0.6f), 0, 1); lvlDirty = 1; } /* (the meter follows at once; the screen's brightness is set a few times a second: each set lays the window out again) */
+    else if (G.mode == 3) { float was = lvl; lvl = clampf(G.v0 - dy * g_sens() / (SB_H * 0.6f), 0, 2); /* past the top: the boost, on the same meter */
       if (lvl <= 1) { if (vBoost > 1) { vBoost = 1; video_set_volume(100, 0); sentVol = 100; } lvlDirty = 1; } else { if (was <= 1) { pplat_volume(1); pplat_haptic_k(HK_CLICK, 1); } vBoost = lvl; video_set_volume((int)(100 * lvl + 0.5f), 0); sentVol = (int)(100 * lvl + 0.5f); } }
     G.lx = x; G.ly = y; G.lt = now; return 1; }
   if (e->type == SDL_FINGERUP) { G.on = 0; lockHold = 0; tween_to(&pressA, 0, 0.2f, EASE_CSS_EASE); if (swallowUp) { swallowUp = 0; G.mode = 0; return 1; } int moved = hypotf(x - G.x0, y - G.y0) > 24;
@@ -890,8 +898,8 @@ int phone_player_finger(const SDL_Event *e) {
     /* a double tap on a side: 10 s that way (taps that follow add 10 more) */
     static double lastUp; static float lastX; int side = x < SB_W * 0.35f ? -1 : x > SB_W * 0.65f ? 1 : 0;
     { if (live_now()) side = 0; } /* (live: nothing to jump) */
-    if (side && can_seek() && now - lastUp < 0.3 && (lastX < SB_W * 0.35f ? -1 : lastX > SB_W * 0.65f ? 1 : 0) == side) {
-      hold_for_seek(); player_seek_dir(side); seekAt = app_now(); jumpDir = side; jumps = jumps && jumpDir == side ? jumps + 1 : 1; jumpAt = app_now(); tween_to(&jumpA, 1, 0.12f, EASE_OUT); lastUp = 0; return 1; }
+    if (side && store_bool("gDtap", 1) && can_seek() && now - lastUp < 0.3 && (lastX < SB_W * 0.35f ? -1 : lastX > SB_W * 0.65f ? 1 : 0) == side) {
+      hold_for_seek(); { int ds = atoi(store_get("gDtapSecs", "0")); if (ds > 0) player_seek_dir_n(side, ds); else player_seek_dir(side); } seekAt = app_now(); jumpDir = side; jumps = jumps && jumpDir == side ? jumps + 1 : 1; jumpAt = app_now(); tween_to(&jumpA, 1, 0.12f, EASE_OUT); lastUp = 0; return 1; }
     lastUp = now; lastX = x;
     ui_show(!ui_on()); return 1; }
   return 1;

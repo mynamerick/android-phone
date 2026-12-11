@@ -4,12 +4,14 @@
      lfAllowMobile (1)   stream over mobile data
      lfAutoMobile (1)    automatic next-episode streaming over mobile data
      lfOfflineOnly (0)   never use the network for playback
+     lfAskMobile (0)     ask (press play again) before the first stream on mobile data
    Defaults keep upstream's behaviour except that downloads are now preferred everywhere. */
 #include <string.h>
 #include <stdio.h>
 #include "phone/localfirst.h"
 #include "core/store.h"
 #include "core/i18n.h"
+#include "core/app.h"
 
 extern const char *crashrep_net(void);
 
@@ -32,6 +34,9 @@ int lf_resolve(const char *id, const char *vid, Stream *out) {
   return 1;
 }
 
+/* "Ask before streaming over mobile data" (lfAskMobile): the first manual play on mobile data is held with a toast; pressing play
+   again within 8 s goes ahead. (An automatic next episode never waits for an answer: lfAutoMobile decides that.) */
+static double askArmedAt = -100;
 static int policy(int automatic, const char **why, int quiet) {
   const char *w = NULL; int net = lf_net();
   if (store_bool("lfOfflineOnly", 0)) w = T("Offline-only mode is on");
@@ -39,6 +44,9 @@ static int policy(int automatic, const char **why, int quiet) {
   else if (!store_bool("lfAllowFallback", 1)) w = T("Streaming is turned off in settings");
   else if (net == LF_NET_MOBILE && !store_bool("lfAllowMobile", 1)) w = T("Streaming over mobile data is turned off");
   else if (net == LF_NET_MOBILE && automatic && !store_bool("lfAutoMobile", 1)) w = T("Automatic streaming over mobile data is turned off");
+  if (!w && !automatic && !quiet && net == LF_NET_MOBILE && store_bool("lfAskMobile", 0)) {
+    if (app_now() - askArmedAt < 8) askArmedAt = -100; else { askArmedAt = app_now(); w = T("This uses mobile data. Press play again to continue"); }
+  }
   if (why) *why = w;
   if (w && !quiet) fprintf(stderr, "[localfirst] remote playback refused: %s\n", w);
   return w == NULL;

@@ -42,6 +42,8 @@ static const Opt LANGS[] = { { "", "Off" }, { "eng", "English" }, { "ara", "Arab
   { "alb", "Albanian" }, { "arm", "Armenian" }, { "baq", "Basque" }, { "ben", "Bengali" }, { "bos", "Bosnian" }, { "bul", "Bulgarian" }, { "cat", "Catalan" }, { "hrv", "Croatian" }, { "cze", "Czech" }, { "dan", "Danish" }, { "est", "Estonian" }, { "fin", "Finnish" },
   { "glg", "Galician" }, { "geo", "Georgian" }, { "hun", "Hungarian" }, { "ice", "Icelandic" }, { "ind", "Indonesian" }, { "kur", "Kurdish" }, { "lav", "Latvian" }, { "lit", "Lithuanian" }, { "mac", "Macedonian" }, { "may", "Malay" }, { "mal", "Malayalam" },
   { "mon", "Mongolian" }, { "nor", "Norwegian" }, { "per", "Persian" }, { "srp", "Serbian" }, { "sin", "Sinhala" }, { "slo", "Slovak" }, { "slv", "Slovenian" }, { "tgl", "Tagalog" }, { "tam", "Tamil" }, { "tel", "Telugu" }, { "tha", "Thai" }, { "ukr", "Ukrainian" }, { "urd", "Urdu" }, { "vie", "Vietnamese" } }; /* (every language the subtitles know, as the TV) */
+static const Opt DTAPS[] = { { "0", "Seek step" }, { "5", "5 s" }, { "10", "10 s" }, { "15", "15 s" }, { "20", "20 s" }, { "30", "30 s" } }; /* fork: double-tap seek time */
+static const Opt GSENS[] = { { "0.6", "Low" }, { "1", "Normal" }, { "1.5", "High" }, { "2", "Very high" } }; /* fork: gesture sensitivity */
 static const Opt SEEK[] = { { "5", "5 s" }, { "10", "10 s" }, { "15", "15 s" }, { "20", "20 s" }, { "30", "30 s" } };
 static const Opt DLQ[] __attribute__((unused)) = { { "small", "Smaller files" }, { "balanced", "Balanced" }, { "best", "Best quality" } };
 static const Opt ASPECT[] = { { "fit", "Original" }, { "fill", "Fill the screen" }, { "zoom", "Zoom" } };
@@ -57,7 +59,7 @@ static const Opt VOL[] __attribute__((unused)) = { { "10", "10%" }, { "20", "20%
 static const Opt ACCENTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "lavender", "Lavender" }, { "plum", "Plum" }, { "magenta", "Magenta" }, { "coral", "Coral" }, { "peach", "Peach" }, { "sand", "Sand" }, { "olive", "Olive" }, { "mint", "Mint" }, { "ocean", "Ocean" }, { "slate", "Slate" }, { "graphite", "Graphite" } };
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
-enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_N };
+enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_GEST, P_NET, P_N };
 typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[8]; double codeAt; int syncing; } St;
 static St S;
 static float rowY;
@@ -538,9 +540,11 @@ static float rows_page(float y) {
 static float main_list(float y) {
       const cJSON *u = store_node("user"); int in = sb_signed_in(); (void)u;
       if (profiles_on()) { const Profile *p = profiles_get(profiles_active()); char nm[64] = ""; if (p) profiles_short(p->name, nm, sizeof nm); grp(y, 1); face_row(y, p, T("Profiles"), nm, page_act, P_PROF); y = grp_end(); } /* (who is watching, first) */
-      y += head(y, T("Watch")); grp(y, 2);
+      y += head(y, T("Watch")); grp(y, 4);
       nav_row(y, "st_play", TINT_GREEN, T("Playback"), T("Best stream, next episode, seek step"), P_PLAY); y += RH;
-      nav_row(y, "ph_down", TINT_BLUE, T("Downloads"), NULL, P_DL); y = grp_end();
+      nav_row(y, "ph_down", TINT_BLUE, T("Downloads"), NULL, P_DL); y += RH;
+      nav_row(y, "st_play", TINT_ORANGE, T("Gestures"), T("Swipes, double tap, edge protection"), P_GEST); y += RH; /* fork */
+      nav_row(y, "st_addon", TINT_TEAL, T("Network and mobile data"), T("Downloads first, streaming rules"), P_NET); y = grp_end();
       y += head(y, T("Screens")); grp(y, 2);
       nav_row(y, "st_look", TINT_PURPLE, T("Appearance"), T("Accent colour"), P_LOOK); y += RH;
       { const char *cur = store_get("uiLang", "auto"); nav_row(y, "st_lang", TINT_TEAL, T("Language"), !strcmp(cur, "auto") ? T("Auto") : i18n_lang_name(cur), P_LANG); } y = grp_end();
@@ -600,13 +604,8 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       const float SRH = RH * 0.84f, subX = PAD + 44 + 30; const char *limT = T("Slower than debrid, up to 500 MB extra per stream.");
       float limW = SB_W - PAD - 26 - subX, subH = pv ? SRH * tsub.v : 0, limH = pv && tlim.v > 0.005f ? (text_wrap_count(limT, limW, 3, F_SMALL - 2, 500, 0) * 28 + 16) * tlim.v * tsub.v : 0;
       const char *dataT = T("Uses more data, on mobile data too."); float dataH = pv && tsub.v > 0.005f ? (text_wrap_count(dataT, SB_W - 2 * PAD - 52, 2, F_SMALL - 2, 500, 0) * 28 + 6) * tsub.v : 0; /* (said under Previews while on: the data it takes) */
-      grp_h(y, (10 + pv) * RH + dataH + subH + limH); /* fork: +5 rows, offline-first playback */
+      grp_h(y, (5 + pv) * RH + dataH + subH + limH);
       sw_row(y, T("Auto-play next episode"), NULL, "enableNextVideo", 1); y += RH;
-      sw_row(y, T("Prefer downloaded content"), NULL, "lfPreferLocal", 1); y += RH; /* fork: offline-first playback (phone/localfirst.c) */
-      sw_row(y, T("Stream when not downloaded"), NULL, "lfAllowFallback", 1); y += RH;
-      sw_row(y, T("Stream over mobile data"), NULL, "lfAllowMobile", 1); y += RH;
-      sw_row(y, T("Auto next episode on mobile data"), NULL, "lfAutoMobile", 1); y += RH;
-      sw_row(y, T("Offline-only playback"), NULL, "lfOfflineOnly", 0); y += RH;
       ch_row(y, T("Skip intro and recap"), NULL, "skipIntro", SKIPO, N(SKIPO), "auto"); y += RH;
       ch_row(y, T("Seek step"), NULL, "seekStep", SEEK, N(SEEK), "10"); y += RH;
       if (pv) { sw_row(y, T("Previews on the seek bar"), NULL, "seekPreviews", 1); y += RH; }
@@ -647,6 +646,16 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       ch_row(y, T("Styled subtitles"), NULL, "subsAssStyle", ASSO, N(ASSO), "styled"); y = grp_end();
       break;
     case P_DL: title = T("Downloads"); y = dl_page(y); break;
+    case P_GEST: title = T("Gestures"); /* fork */
+      grp(y, 5); sw_row(y, T("Swipe sideways to seek"), NULL, "gSeek", 1); y += RH; sw_row(y, T("Swipe down to close the player"), NULL, "gDown", 1); y += RH;
+      sw_row(y, T("Swipe for brightness"), T("Left side of the picture"), "gBright", 1); y += RH; sw_row(y, T("Swipe for volume"), T("Right side of the picture"), "gVol", 1); y += RH;
+      sw_row(y, T("Double tap to seek"), T("On the left or right side"), "gDtap", 1); y = grp_end();
+      grp(y, 2); ch_row(y, T("Double-tap seek time"), NULL, "gDtapSecs", DTAPS, N(DTAPS), "0"); y += RH; ch_row(y, T("Gesture sensitivity"), NULL, "gSens", GSENS, N(GSENS), "1"); y = grp_end();
+      grp(y, 1); sw_row(y, T("Ignore swipes from the screen edges"), T("Keeps Android\u2019s back, home and recents gestures from also moving the video"), "gEdge", 1); y = grp_end(); break;
+    case P_NET: title = T("Network and mobile data"); /* fork: offline-first playback (phone/localfirst.c) */
+      grp(y, 2); sw_row(y, T("Prefer downloaded content"), T("A finished download plays before any stream"), "lfPreferLocal", 1); y += RH; sw_row(y, T("Offline-only playback"), T("Never use the network to play"), "lfOfflineOnly", 0); y = grp_end();
+      grp(y, 4); sw_row(y, T("Stream when not downloaded"), NULL, "lfAllowFallback", 1); y += RH; sw_row(y, T("Stream over mobile data"), NULL, "lfAllowMobile", 1); y += RH;
+      sw_row(y, T("Ask before streaming on mobile data"), T("Press play again to continue"), "lfAskMobile", 0); y += RH; sw_row(y, T("Auto next episode on mobile data"), NULL, "lfAutoMobile", 1); y = grp_end(); break;
     case P_TRAKT: title = "Trakt"; y = trakt_page(y); break;
     case P_AUDIO: title = T("Audio"); break; /* (gone: its one row is in Playback) */
     case P_PROF: title = T("Profiles"); y = prof_page(y); break;

@@ -1421,12 +1421,14 @@ static void chap_jump(int dir) { /* to the next chapter's start, or back to this
   seek_text(); P.skOn = 1; P.seekTxtUntil = 0; P.seekCommitAt = n + 1.6;
 }
 static double seekStartAt; static Tween seekK; static double stripT = -1, stripFrom; static int stripHold; static double stripMovedAt; /* stripHold: the strip up (a scrub, or just after one); stripMovedAt: its time last changed */ /* (the previews' strip: its motion, the time it shows, where the scrub began) */
+static int seekStepOverride; /* fork: a one-off step (double-tap seconds), 0 = the Seek step setting */
 static void seek_by(int dir) {
   if (live_bcast()) return; /* a broadcast: no moving in it (its window is the TV's, not ours) */
   double d = dur(); if (d <= 0) return; double n = now_(); int step = atoi(store_get("seekStep", "10")); if (!step) step = 10;
   P.rep = (n - P.lastKeyAt < 0.4 && dir == P.seekDir) ? P.rep + 1 : 0; P.lastKeyAt = n; P.seekDir = dir; step *= P.rep < 4 ? 1 : P.rep < 10 ? 3 : 6;
 #ifdef SB_PHONE
   step = atoi(store_get("seekStep", "10")); if (!step) step = 10; /* a phone: the step chosen in the settings for every tap (taps add up, no speeding) */
+  if (seekStepOverride > 0) step = seekStepOverride;
 #endif
   if (P.seekT < 0) seekStartAt = n; /* (a new scrub: the previews' progress shows a moment) */
   double base = P.seekT >= 0 ? P.seekT : video_time(); P.seekT = base + dir * step; if (P.seekT < 0) P.seekT = 0; if (P.seekT > d - 1) P.seekT = d - 1; P.seekScrub = 1;
@@ -4129,6 +4131,7 @@ void player_ptr(int type, float x, float y) {
 int  player_osd_on(void) { return P.open && P.live && !P.closing && P.osd && P.mode != 2 && P.mode != 4; }
 void player_toggle_play(void) { toggle(); show_osd(1); }
 void player_seek_dir(int dir) { seek_by(dir); show_osd(1); }
+void player_seek_dir_n(int dir, int secs) { seekStepOverride = secs; seek_by(dir); seekStepOverride = 0; show_osd(1); } /* fork */
 double player_time(void) { return P.seekT >= 0 ? P.seekT : video_time(); }
 double player_size(void) { return P.size; }
 /* the same film from another source, from this moment (a download taking over the torrent it plays) */
