@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force "$root/dist" | Out-Null
 # /work is a named volume (fast ext4, keeps incremental builds); the repo is synced in, dist/ is synced out.
 # Signing keys live OUTSIDE the repo: %USERPROFILE%\.origin-fork-keys (phone.jks + phone.properties), mounted read-only.
 $keys = "$env:USERPROFILE\.origin-fork-keys"
-$keyArgs = @(); if (Test-Path "$keys\phone.properties") { $keyArgs = @("-v", "${keys}:/root/origin-build/android/keys:ro") } else { Write-Warning "no signing key at $keys: debug-key build" }
+$keyArgs = @(); if (Test-Path "$keys\phone.properties") { $keyArgs = @("-v", "${keys}:/root/origin-build/android/keys:ro") } else { Write-Warning "no signing key at ${keys} - debug-key build" }
 docker run --rm -v "${root}:/src:ro" -v origin-fork-work:/work -v "${root}/dist:/out" @keyArgs origin-fork-build bash -c @"
 set -e
 rsync -a --exclude build/ --exclude dist/ --exclude android-phone/app/build/ --exclude android-phone/.gradle/ /src/ /work/
