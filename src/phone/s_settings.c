@@ -280,6 +280,19 @@ static const Opt DLRATE2[] = { { "1.5", "1.5" }, { "2", "2" }, { "4", "4" }, { "
 static const Opt DLMODE[] = { { "fast", "Fast" }, { "order", "In order" } };
 static const Opt DLONCE2[] = { { "1", "1" }, { "2", "2" }, { "3", "3" }, { "0", "All" } };
 static void dladv_act(int a, int b) { (void)a; (void)b; dlAdv = !dlAdv; }
+/* fork: the GB an hour as a slider: 1 to 12 in halves, the far end no limit. A press or a slide on the track sets it. */
+#define RATE_H (RH + 64)
+static void rate_slider(float y, int live) {
+  int ph_finger(float *x, float *y, float *x0, float *y0, int *held);
+  row_base(y, NULL, 0, T("GB an hour"), NULL, RH);
+  float x0 = gx + 40, x1 = gx + gw - 40, ty = y + RH + 14; double v = atof(store_get("dlRate", "4"));
+  if (live) { static Scroll sS; sS.free = 1; sS.max = 0; sS.pos = 0; ph_drag(x0 - 28, ty - 40, x1 - x0 + 56, 80, &sS, 0); float fx, fy, fx0, fy0; int held, down = ph_finger(&fx, &fy, &fx0, &fy0, &held);
+    if (down && fx0 >= x0 - 28 && fx0 <= x1 + 28 && fy0 >= ty - 40 && fy0 <= ty + 40 && (held || sS.drag)) { float t = clampf((fx - x0) / (x1 - x0), 0, 1); double nv = t > 0.97f ? 0 : floor((1 + t * 11) * 2 + 0.5) / 2;
+      if (nv != v) { char b[16]; snprintf(b, sizeof b, "%g", nv); store_set("dlRate", b); store_set("dlQuality", "custom"); pplat_haptic_k(HK_TICK, 0.5f); v = nv; } } }
+  float t = v <= 0 ? 1 : clampf((float)(v - 1) / 11, 0, 1), tx = x0 + (x1 - x0) * t; char vb[96];
+  if (v <= 0) snprintf(vb, sizeof vb, "%s", T("No limit")); else { char g1[16], g2[16]; snprintf(g1, sizeof g1, "%g", v); snprintf(g2, sizeof g2, "%.3g", v * 0.75); snprintf(vb, sizeof vb, "%s", T2("{a} GB an hour  \xc2\xb7  ~{b} GB an episode", "a", g1, "b", g2)); }
+  text_draw(vb, gx + gw - 28, y + RH / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, TXT2, 0, gw * 0.62f, ALIGN_END);
+  gfx_rrect(x0, ty - 4, x1 - x0, 8, 4, WHITE_A(30)); gfx_rrect(x0, ty - 4, tx - x0, 8, 4, WHITE_A(200)); gfx_circle(tx, ty, 18, WHITE_A(245)); }
 static void dlq_act(int i, int b) { (void)b; store_set("dlQuality", DLQ3[i].v); pplat_haptic(); }
 static void loc_act(int i, int b) { (void)b; if (i == 1) { pplat_pick_folder(); return; } char all[2000]; pplat_dl_dirs(all, sizeof all);
   if (i == 0) store_set("dlDir", ""); else { char *c = strstr(all, "card\t"); if (c) { char *p = c + 5, *e = strchr(p, '\t'); if (e) *e = 0; store_set("dlDir", p); } } pplat_haptic(); }
@@ -309,7 +322,7 @@ static float dl_page(float y) {
     float top = y; int hn = hit_count(); gfx_clip_push(0, top - 4, SB_W, 2000 * ak + (1 - ak) * 60); gfx_opacity_push(ak); gfx_offset_push(0, -24 * (1 - ak));
   /* how good: three steps and what the one chosen means */
   { const char *q = store_get("dlQuality", "balanced"); int cur = !strcmp(q, "small") ? 0 : !strcmp(q, "best") ? 2 : !strcmp(q, "custom") ? -1 : 1;
-    float h = 210; grp_h(y, h); float sx = gx + 22, sw = gw - 44, sh = 72, sy = y + 22, seg = sw / 3; static Tween gq; float tx = cur < 0 ? -1 : sx + cur * seg;
+    float h = 250; grp_h(y, h); float sx = gx + 22, sw = gw - 44, sh = 72, sy = y + 22, seg = sw / 3; static Tween gq; float tx = cur < 0 ? -1 : sx + cur * seg;
     if (cur >= 0) { if (gq.v <= 0) tween_set(&gq, tx); tween_to(&gq, tx, 0.32f, EASE_WEB); } tween_tick(&gq, phDt);
     gfx_rrect(sx, sy, sw, sh, sh / 2, WHITE_A(14)); if (cur >= 0) gfx_rrect(gq.v + 4, sy + 4, seg - 8, sh - 8, (sh - 8) / 2, WHITE_A(238));
     for (int i = 0; i < 3; i++) { float x = sx + i * seg, c = cur >= 0 ? clampf(1 - fabsf(x - gq.v) / seg, 0, 1) : 0; text_draw(T(DLQ3[i].lb), x + seg / 2, sy + sh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, col_mix(WHITE_A(220), RGB(14, 12, 20), c), 0, 0, ALIGN_CENTER); hit_act(x, sy, seg, sh, dlq_act, i, 0); }
@@ -319,13 +332,19 @@ static float dl_page(float y) {
     snprintf(line, sizeof line, "%s %s", T("A 45-minute episode:"), mb > 0 ? ep : T("as big as your internet speed allows"));
     text_draw(line, sx + 8, sy + sh + 26, F_SMALL, 700, TXT, 0, sw - 16, ALIGN_START);
     char l2[200]; snprintf(l2, sizeof l2, "%s %s  \xc2\xb7  HDR %s%s", T("Up to"), rs, hdr == 0 ? T("off") : T("when the phone shows it"), cur < 0 ? "  \xc2\xb7  " : ""); if (cur < 0) { size_t L = strlen(l2); snprintf(l2 + L, sizeof l2 - L, "%s", T("your own values")); }
-    text_draw(l2, sx + 8, sy + sh + 66, F_SMALL - 1, 600, TXT3, 0, sw - 16, ALIGN_START); y = grp_end(); }
+    text_draw(l2, sx + 8, sy + sh + 66, F_SMALL - 1, 600, TXT3, 0, sw - 16, ALIGN_START);
+    { static double frB = -1, frAt = -9; if (app_now() - frAt > 3) { frAt = app_now(); struct statvfs v2; frB = !statvfs(where, &v2) ? (double)v2.f_bavail * v2.f_frsize : -1; } /* fork: what is free, against what one episode takes */
+      if (frB >= 0) { char fb[32], nb[16], l3[200]; gb_s(frB, fb, sizeof fb); int low = 0;
+        if (mb > 0) { int n = (int)(frB / (mb * 1e6 / 8 * 45 * 60)); low = n < 4; snprintf(nb, sizeof nb, "%d", n); snprintf(l3, sizeof l3, "%s", n > 0 ? T2("{a} free: room for about {b} episodes", "a", fb, "b", nb) : T1("{a} free: not enough room for an episode", "a", fb)); }
+        else snprintf(l3, sizeof l3, "%s", T2("{a} free. {b}", "a", fb, "b", T("No size limit: episodes can be several GB each")));
+        text_draw(l3, sx + 8, sy + sh + 106, F_SMALL - 1, 700, low ? RGB(0xef, 0x8f, 0x8a) : TXT3, 0, sw - 16, ALIGN_START); } }
+    y = grp_end(); }
   /* their own values */
   tween_to(&dlAdvT, dlAdv ? 1 : 0, 0.34f, EASE_WEB); tween_tick(&dlAdvT, phDt); float av = dlAdvT.v;
-  grp_h(y, RH + 3 * RH * av); { row_base(y, "st_look", TINT_GREY, T("Customize"), NULL, RH); icon_draw_rot("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(140), 90 * av); hit_act(gx, y, gw, RH, dladv_act, 0, 0); }
-  if (av > 0.01f) { float top = y + RH; gfx_clip_push(gx, top, gw, 3 * RH * av); gfx_opacity_push(av); gfx_offset_push(0, -20 * (1 - av)); float yy = top; int hn = hit_count();
+  grp_h(y, RH + (2 * RH + RATE_H) * av); { row_base(y, "st_look", TINT_GREY, T("Customize"), NULL, RH); icon_draw_rot("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(140), 90 * av); hit_act(gx, y, gw, RH, dladv_act, 0, 0); }
+  if (av > 0.01f) { float top = y + RH; gfx_clip_push(gx, top, gw, (2 * RH + RATE_H) * av); gfx_opacity_push(av); gfx_offset_push(0, -20 * (1 - av)); float yy = top; int hn = hit_count();
     seg_row(yy, T("Picture"), "dlMaxRes", DLRES2, N(DLRES2), "0", 1); yy += RH;
-    seg_row(yy, T("GB an hour"), "dlRate", DLRATE2, N(DLRATE2), "4", 1); yy += RH;
+    rate_slider(yy, av > 0.95f); yy += RATE_H;
     sw_row(yy, T("HDR"), NULL, "dlHdr", 1); gfx_offset_pop(); gfx_opacity_pop(); gfx_clip_pop(); if (av < 0.95f) hit_trim(hn); } /* (taps only once open) */
   y = grp_end();
     gfx_offset_pop(); gfx_opacity_pop(); gfx_clip_pop(); if (ak < 0.95f) hit_trim(hn);
