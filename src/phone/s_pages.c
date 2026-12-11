@@ -142,17 +142,22 @@ static void dr_read(DlRow *r, long long got, long long size, long long spd, int 
 /* the seasons shown open; what is picked in Select */
 static char dlOpen[64][260]; static int nOpen;
 static int is_open(const char *k) { for (int i = 0; i < nOpen; i++) if (!strcmp(dlOpen[i], k)) return 1; return 0; }
-static void grp_key(const Dl *d, char *k, size_t c) { if (ph_dl_group_is_coll(d)) snprintf(k, c, "%s", d->group); else snprintf(k, c, "%s|%s", d->id, d->group); } /* (a collection's films: one group across their titles) */
+/* fork: a series is one card in Downloads, its seasons listed inside (a collection's films keep their own group) */
+static int is_show(const Dl *d) { return !ph_dl_group_is_coll(d) && !strcmp(d->type, "series"); }
+static int dl_season(const Dl *o) { const char *c = strrchr(o->vid, ':'); if (!c) return 0; const char *p = c - 1; while (p > o->vid && *p != ':') p--; return *p == ':' ? atoi(p + 1) : 0; }
+static int dl_epno(const Dl *o) { const char *c = strrchr(o->vid, ':'); return c ? atoi(c + 1) : 0; }
+static void grp_key(const Dl *d, char *k, size_t c) { if (ph_dl_group_is_coll(d)) snprintf(k, c, "%s", d->group); else if (is_show(d)) snprintf(k, c, "%s|*", d->id); else snprintf(k, c, "%s|%s", d->id, d->group); } /* (a collection's films: one group across their titles) */
 static int selMode; static Tween selT; static char selK[128][110]; static int nSel;
 static void sel_key(const Dl *d, char *k, size_t c) { snprintf(k, c, "%s|%s", d->id, d->vid); }
 static int is_sel(const Dl *d) { char k[110]; sel_key(d, k, sizeof k); for (int i = 0; i < nSel; i++) if (!strcmp(selK[i], k)) return 1; return 0; }
 static void sel_set(const Dl *d, int on) { char k[110]; sel_key(d, k, sizeof k); for (int i = 0; i < nSel; i++) if (!strcmp(selK[i], k)) { if (!on) { memmove(selK[i], selK[i + 1], (size_t)(nSel - i - 1) * sizeof selK[0]); nSel--; } return; } if (on && nSel < 128) snprintf(selK[nSel++], 110, "%s", k); }
-static int same_grp(const Dl *a, const Dl *b) { return !strcmp(a->group, b->group) && (ph_dl_group_is_coll(a) || !strcmp(a->id, b->id)); }
+static int same_grp(const Dl *a, const Dl *b) { if (is_show(a) && is_show(b)) return !strcmp(a->id, b->id); return !strcmp(a->group, b->group) && (ph_dl_group_is_coll(a) || !strcmp(a->id, b->id)); }
 static int grp_count(const Dl *d) { int n = 0; for (int j = 0; j < ph_dl_count(); j++) if (same_grp(ph_dl_get(j), d)) n++; return n; }
 static int grp_all_sel(const Dl *d) { for (int j = 0; j < ph_dl_count(); j++) { const Dl *o = ph_dl_get(j); if (same_grp(o, d) && !is_sel(o)) return 0; } return 1; }
 static void grp_sel(const Dl *d, int on) { for (int j = 0; j < ph_dl_count(); j++) { const Dl *o = ph_dl_get(j); if (same_grp(o, d)) sel_set(o, on); } }
 /* deleting: the file, the engine's task and its part files, the entry; then "Deleted" */
 static void del_vid(const char *id, const char *vid) { for (int j = ph_dl_count() - 1; j >= 0; j--) { const Dl *o = ph_dl_get(j); if (!strcmp(o->id, id) && !strcmp(o->vid, vid)) { ph_dl_remove(j); return; } } }
+static void del_show(const char *id) { for (int j = ph_dl_count() - 1; j >= 0; j--) { const Dl *o = ph_dl_get(j); if (is_show(o) && !strcmp(o->id, id)) ph_dl_remove(j); } }
 static void del_grp(const char *id, const char *g) { int cl = !strncmp(g, "coll:", 5); for (int j = ph_dl_count() - 1; j >= 0; j--) { const Dl *o = ph_dl_get(j); if ((cl || !strcmp(o->id, id)) && !strcmp(o->group, g)) ph_dl_remove(j); } }
 static void tip_ok(int a, int b) { (void)a; (void)b; store_set("dlTipSeen", "true"); pplat_haptic_k(HK_PICK, 0.6f); }
 static int dl_hold_ended(void);
@@ -243,18 +248,22 @@ static void prog_line(DlRow *r, const Dl *dd, float x, float y, float w, int st,
   text_draw(l1, x, y, F_SMALL, 600, TXT2, 0, w, ALIGN_START); if (l2[0]) text_draw(l2, x, y + 32, F_SMALL - 1, 600, TXT3, 0, w, ALIGN_START); }
 static float dl_card(int i, float y, float ink) {
   const Dl *d = ph_dl_get(i); int n = ph_dl_count(); float x = PAD, w = SB_W - 2 * PAD; char key[260]; grp_key(d, key, sizeof key);
-  int ne = d->group[0] ? grp_count(d) : 1, grp = ne > 1, emin = 9999, emax = 0;
+  int ne = d->group[0] || is_show(d) ? grp_count(d) : 1, grp = ne > 1, emin = 9999, emax = 0, nseas = 0, lastSe = -1, show = is_show(d);
+  static int mem[1024]; int nm = 0; static int seasSeen[64];
   long long got = 0, size = 0, spd = 0; int conns = 0, cnt = 0, done = 0, run = 0, choose = 0, bad = 0, paused = 0;
   for (int j = 0; j < n; j++) { const Dl *o = ph_dl_get(j); if (grp ? !same_grp(o, d) : j != i) continue; cnt++; long long os = o->size; got += o->state == DL_DONE ? os : o->got; size += os; if (o->state == DL_RUNNING) { spd += o->speed; conns += o->conns; }
     done += o->state == DL_DONE || o->state == DL_INPACK; run += o->state == DL_RUNNING || o->state == DL_QUEUED; choose += o->state == DL_CHOOSING; bad += o->state == DL_NOSTREAM || o->state == DL_FAILED; paused += o->state == DL_PAUSED;
-    const char *c = strrchr(o->vid, ':'); int e = c ? atoi(c + 1) : 0; if (e < emin) emin = e; if (e > emax) emax = e; }
+    const char *c = strrchr(o->vid, ':'); int e = c ? atoi(c + 1) : 0; if (e < emin) emin = e; if (e > emax) emax = e;
+    if (grp && show && nm < 1024) { int k = nm++; while (k > 0 && (dl_season(ph_dl_get(mem[k - 1])) > dl_season(o) || (dl_season(ph_dl_get(mem[k - 1])) == dl_season(o) && dl_epno(ph_dl_get(mem[k - 1])) > dl_epno(o)))) { mem[k] = mem[k - 1]; k--; } mem[k] = j; } } /* (a series: its episodes in season order) */
+  if (grp && show) for (int q = 0; q < nm; q++) { int se = dl_season(ph_dl_get(mem[q])); if (se != lastSe) { nseas++; lastSe = se; } }
+  (void)seasSeen;
   DlRow *R = dr(grp ? key : d->vid); int st = grp ? (done == cnt ? DL_DONE : run ? DL_RUNNING : choose ? DL_CHOOSING : paused ? DL_PAUSED : bad ? DL_FAILED : DL_PAUSED) : d->state;
   static int lastSt[96]; int ri = (int)(R - DR); R->nconns = conns; dr_read(R, got, size, spd, lastSt[ri] != st); lastSt[ri] = st; /* (a change of state: read at once) */
   /* how open: the season's episodes slide down under it */
   int open = grp && is_open(key); static Tween opT[96]; tween_to(&opT[ri], open ? 1 : 0, 0.34f, EASE_WEB); tween_tick(&opT[ri], phDt); float ok = opT[ri].v;
-  float h = 236, rowH = 96, extra = grp ? (cnt * rowH + 12) * ok : 0;
+  float h = 236, rowH = 96, hdrH = 60, extra = grp ? (cnt * rowH + 12 + (show ? nseas * hdrH : 0)) * ok : 0;
   float fold = R->gone ? clampf((float)((app_now() - R->goneAt - 0.18) / 0.28), 0, 1) : 0; fold = fold * fold * (3 - 2 * fold); float H = (h + extra) * (1 - fold);
-  if (R->gone && fold >= 1) { if (grp) del_grp(d->id, d->group); else del_vid(d->id, d->vid); toast(T("Deleted"), 1400, NULL); R->gone = 0; R->sx = 0; return 0; }
+  if (R->gone && fold >= 1) { if (grp) { if (show) del_show(d->id); else del_grp(d->id, d->group); } else del_vid(d->id, d->vid); toast(T("Deleted"), 1400, NULL); R->gone = 0; R->sx = 0; return 0; }
   gfx_opacity_push(ink * (1 - fold)); gfx_offset_push(0, 40 * (1 - ink));
   if (y + H > -20 && y < SB_H && H > 4) { gfx_clip_push(0, y, SB_W, H);
     tween_to(&R->sel, selMode ? 1 : 0, 0.3f, EASE_WEB); tween_tick(&R->sel, phDt); float sk = R->sel.v, inset = 64 * sk; /* Select: a round tick slides in on the left */
@@ -268,7 +277,7 @@ static float dl_card(int i, float y, float ink) {
     GLuint t = pst[0] ? img_get_shaped(pst, (int)pw, (int)ph, 14, 2) : 0; if (!t || !ph_picture(t, px, y + 15, pw, ph, 14, WHITE_A(255))) ph_box(px, y + 15, pw, ph, 14);
     int tvb = !grp && !selMode && d->state == DL_DONE && cast_connected(); /* a TV connected: Play on TV beside Play */ float tx = px + pw + 22, tw = x + w - tx - ((!grp && d->state != DL_DONE && d->url[0]) || tvb ? 170 : 96); int nl = text_draw_wrapped(cg ? ph_dl_group_name(d) : d->name, tx, y + 22, tw, cg ? 2 : 1 + !d->ep[0], F_BODY + 1, 800, TXT, 0, ALIGN_START, 34);
     char sub[200], c1[16]; if (grp) { snprintf(c1, sizeof c1, "%d", cnt); char r1[16], r2[16]; snprintf(r1, sizeof r1, "%d", emin); snprintf(r2, sizeof r2, "%d", emax);
-      if (cg) snprintf(sub, sizeof sub, "%s", T1("{n} films", "n", c1)); else snprintf(sub, sizeof sub, "%s  \xc2\xb7  %s", d->group, emax - emin + 1 == ne && emin > 0 ? T2("Episodes {a}\xe2\x80\x93{b}", "a", r1, "b", r2) : T1("{n} episodes", "n", c1)); } else snprintf(sub, sizeof sub, "%s", d->ep);
+      if (cg) snprintf(sub, sizeof sub, "%s", T1("{n} films", "n", c1)); else if (show) { char sn1[16], sn2[16]; snprintf(sn1, sizeof sn1, "%d", nseas); snprintf(sn2, sizeof sn2, "%d", lastSe); snprintf(sub, sizeof sub, "%s  \xc2\xb7  %s", nseas > 1 ? T1("{n} seasons", "n", sn1) : (lastSe > 0 ? T1("Season {n}", "n", sn2) : T("Episodes")), T1("{n} episodes", "n", c1)); } else snprintf(sub, sizeof sub, "%s  \xc2\xb7  %s", d->group, emax - emin + 1 == ne && emin > 0 ? T2("Episodes {a}\xe2\x80\x93{b}", "a", r1, "b", r2) : T1("{n} episodes", "n", c1)); } else snprintf(sub, sizeof sub, "%s", d->ep);
     if (sub[0]) text_draw(sub, tx, y + 26 + nl * 34, F_SMALL, 600, TXT2, 0, tw, ALIGN_START);
     const char *stw; char sw[96]; if (grp) { char c2[16]; snprintf(c1, sizeof c1, "%d", done); snprintf(c2, sizeof c2, "%d", cnt); if (done == cnt) stw = T("Downloaded"); else if (choose) stw = T("Finding streams"); else if (run) { snprintf(sw, sizeof sw, "%s", T2("Downloading  {a} of {b}", "a", c1, "b", c2)); stw = sw; } else if (bad) stw = T("Some have no stream: open to try again"); else stw = T("Paused"); } else stw = ph_dl_wait_word(d) ? ph_dl_wait_word(d) : st_word(st);
     int warm = st == DL_CHOOSING; uint32_t scol = st == DL_FAILED || st == DL_NOSTREAM ? RGB(0xef, 0x8f, 0x8a) : st == DL_RUNNING ? ACC2 : st == DL_DONE ? ACC3 : TXT2;
@@ -288,7 +297,9 @@ static float dl_card(int i, float y, float ink) {
       else if (!warm) { float pz = R->paused.v; gfx_circle(bx, by, 36, WHITE_A(20)); gfx_opacity_push(1 - pz); icon_draw("p_pause", bx - 18, by - 18, 36, WHITE_A(235)); gfx_opacity_pop(); gfx_opacity_push(pz); icon_draw(st == DL_FAILED || st == DL_NOSTREAM ? "restart" : "play", bx - 18, by - 18, 36, WHITE_A(235)); gfx_opacity_pop(); } }
     if (sx < 2) { int two = !grp && st != DL_DONE && !warm && d->url[0] && st != DL_FAILED && st != DL_NOSTREAM; hit_act(x, y, w - (grp ? 90 : two ? 170 : 0), h, grp ? grp_tap : dl_tap, i, 0); /* (its own two buttons on the right while it comes; else all of it plays) */ if (tvb) hit_act(x + w - 178, y + h / 2 - 46, 68, 80, dl_cast_act, i, 0); if (!grp && dl_held(x, y, w, h)) dl_info_open(i); }
     /* its episodes */
-    if (ok > 0.004f) { float ry = y + h; int r = 0; for (int j = 0; j < n; j++) { const Dl *o = ph_dl_get(j); if (!same_grp(o, d)) continue;
+    if (ok > 0.004f) { float ry = y + h; int r = 0; int hdrSe = -999; for (int q = 0; q < (show ? nm : n); q++) { int j = show ? mem[q] : q; const Dl *o = ph_dl_get(j); if (!show && !same_grp(o, d)) continue;
+        if (show && dl_season(o) != hdrSe) { hdrSe = dl_season(o); int sd = 0, st2 = 0; for (int z = 0; z < nm; z++) if (dl_season(ph_dl_get(mem[z])) == hdrSe) { st2++; sd += ph_dl_get(mem[z])->state == DL_DONE; } char hb[64], sn3[16], c3[16], c4[16]; snprintf(sn3, sizeof sn3, "%d", hdrSe); snprintf(c3, sizeof c3, "%d", sd); snprintf(c4, sizeof c4, "%d", st2);
+          snprintf(hb, sizeof hb, "%s", hdrSe > 0 ? T1("Season {n}", "n", sn3) : T("Episodes")); gfx_opacity_push(ok); text_draw(hb, x + 28, ry + 14, F_SMALL + 1, 800, TXT, 0, 0, ALIGN_START); char cb[40]; snprintf(cb, sizeof cb, "%s / %s", c3, c4); text_draw(cb, x + w - 28, ry + 16, F_SMALL, 600, TXT3, 0, 0, ALIGN_END); gfx_opacity_pop(); ry += hdrH * ok; }
         float rk = ok >= 0.999f ? 1 : clampf(ok * 1.5f - fminf((float)r, 5) * 0.1f, 0, 1); /* (opening: the first rows come in one after another; open: every row whole, the 16th of a season too, never faded to nothing) */ rk = 1 - (1 - rk) * (1 - rk); r++; DlRow *E = dr(o->vid); E->nconns = o->conns; dr_read(E, o->state == DL_DONE ? o->size : o->got, o->size, o->state == DL_RUNNING ? o->speed : 0, 0);
         float colk = E->gone ? clampf((float)((app_now() - E->goneAt - 0.16) / 0.26), 0, 1) : 0; colk = colk * colk * (3 - 2 * colk); /* gone off the side: its room folds shut, the rows below glide up */
         gfx_opacity_push(rk * (1 - colk)); gfx_offset_push(0, (1 - rk) * -14); float rx = x + 8, rw = w - 16, rh = (rowH - 8) * (1 - colk); gfx_clip_push(rx - 2, ry, rw + 4, rh + 2);
@@ -341,7 +352,7 @@ static void dl_draw(void) {
     text_draw(T("Nothing downloaded yet"), SB_W / 2, cy + 128, F_H2 - 2, 800, TXT, -0.2f, SB_W - 2 * PAD, ALIGN_CENTER);
     text_draw_wrapped(T("Use Download on a film or an episode: it plays here without a connection."), SB_W / 2, cy + 190, SB_W - 2 * PAD - 40, 4, F_BODY, 500, TXT2, 0, ALIGN_CENTER, 34); y = cy + 300; }
   int shown = 0;
-  for (int i = 0; i < n; i++) { const Dl *d = ph_dl_get(i); if (d->group[0] && grp_count(d) > 1) { int first = 1; for (int j = 0; j < i; j++) if (same_grp(ph_dl_get(j), d)) first = 0; if (!first) continue; } /* a season: one card */
+  for (int i = 0; i < n; i++) { const Dl *d = ph_dl_get(i); if ((d->group[0] || is_show(d)) && grp_count(d) > 1) { int first = 1; for (int j = 0; j < i; j++) if (same_grp(ph_dl_get(j), d)) first = 0; if (!first) continue; } /* a season: one card */
     float ink = clampf((float)((app_now() - dlIn - 0.05 - shown * 0.06) / 0.4), 0, 1); ink = 1 - (1 - ink) * (1 - ink) * (1 - ink); shown++;
     y += dl_card(i, y, ink); n = ph_dl_count(); }
   tween_to(&selT, selMode ? 1 : 0, 0.3f, EASE_WEB); tween_tick(&selT, phDt);
